@@ -1,0 +1,260 @@
+// Package tape defines the recording format and decides which recording answers a request.
+package tape
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+const Version = 1
+
+// Tape is one file: the calls made by one test or one app, in order.
+type Tape struct {
+	Version int     `json:"version"`
+	Calls   []*Call `json:"calls"`
+}
+
+type Call struct {
+	Key      string    `json:"key"`
+	At       time.Time `json:"at"`
+	Provider string    `json:"provider"`
+	Model    string    `json:"model,omitempty"`
+	Request  Request   `json:"request"`
+	Response Response  `json:"response"`
+	Usage    *Usage    `json:"usage,omitempty"`
+	// CostUSD is nil when the price of the model is not known.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+type Request struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	// Body is kept as JSON when it is JSON, so tapes can be read and compared in a code review.
+	Body json.RawMessage `json:"body,omitempty"`
+}
+
+type Response struct {
+	Status      int     `json:"status"`
+	ContentType string  `json:"contentType,omitempty"`
+	Chunks      []Chunk `json:"chunks"`
+}
+
+// Chunk is a piece of a response and when it arrived, counted from the start of the call.
+type Chunk struct {
+	AtMs   int64  `json:"atMs"`
+	Text   string `json:"text,omitempty"`
+	Base64 string `json:"base64,omitempty"`
+}
+
+func (c Chunk) Bytes() []byte {
+	if c.Base64 != "" {
+		b, _ := base64.StdEncoding.DecodeString(c.Base64)
+		return b
+	}
+	return []byte(c.Text)
+}
+
+type Usage struct {
+	Input        int64 `json:"input"`
+	Output       int64 `json:"output"`
+	CacheRead    int64 `json:"cacheRead,omitempty"`
+	CacheWrite5m int64 `json:"cacheWrite5m,omitempty"`
+	CacheWrite1h int64 `json:"cacheWrite1h,omitempty"`
+}
+
+// RawChunk is a piece of a response exactly as the network delivered it.
+type RawChunk struct {
+	AtMs int64
+	Data []byte
+}
+
+// Tidy regroups raw pieces so that each holds whole server-sent events. Networks split data
+// anywhere, even inside a character, which would make tapes unreadable and hide secrets.
+func Tidy(raw []RawChunk, contentType string) []Chunk {
+	stream := strings.HasPrefix(contentType, "text/event-stream")
+	chunks := []Chunk{}
+	var pending []byte
+	var at int64
+	flush := func(b []byte) {
+		if len(b) == 0 {
+			return
+		}
+		if utf8.Valid(b) {
+			chunks = append(chunks, Chunk{AtMs: at, Text: string(Redact(b))})
+		} else {
+			chunks = append(chunks, Chunk{AtMs: at, Base64: base64.StdEncoding.EncodeToString(b)})
+		}
+	}
+	for _, r := range raw {
+		pending = append(pending, r.Data...)
+		at = r.AtMs
+		if !stream {
+			continue
+		}
+		if end := lastEventEnd(pending); end > 0 {
+			flush(pending[:end])
+			pending = append([]byte(nil), pending[end:]...)
+		}
+	}
+	flush(pending)
+	return chunks
+}
+
+func lastEventEnd(b []byte) int {
+	end := 0
+	for _, sep := range [][]byte{[]byte("\n\n"), []byte("\r\n\r\n")} {
+		if i := bytes.LastIndex(b, sep); i >= 0 {
+			end = max(end, i+len(sep))
+		}
+	}
+	return end
+}
+
+var nameRule = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$`)
+
+// Library is a folder of tapes. One process owns a folder at a time.
+type Library struct {
+	dir string
+	mu  sync.Mutex
+}
+
+func NewLibrary(dir string) *Library { return &Library{dir: dir} }
+
+var ErrName = errors.New("a tape name may only use letters, digits, '.', '_', '-' and '/', and no part may start with '.'")
+
+func (l *Library) file(name string) (string, error) {
+	if len(name) > 200 || !nameRule.MatchString(name) {
+		return "", ErrName
+	}
+	return filepath.Join(l.dir, filepath.FromSlash(name)+".tape.json"), nil
+}
+
+// Load returns an empty tape if there is no file yet.
+func (l *Library) Load(name string) (*Tape, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.load(name)
+}
+
+func (l *Library) load(name string) (*Tape, error) {
+	file, err := l.file(name)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return &Tape{Version: Version, Calls: []*Call{}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var t Tape
+	if err := json.Unmarshal(data, &t); err != nil {
+		return nil, fmt.Errorf("tape %s is damaged: %w", name, err)
+	}
+	if t.Version != Version {
+		return nil, fmt.Errorf("tape %s has version %d, but this Tapedeck reads version %d", name, t.Version, Version)
+	}
+	return &t, nil
+}
+
+// Append adds one call to a tape.
+func (l *Library) Append(name string, call *Call) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t, err := l.load(name)
+	if err != nil {
+		return err
+	}
+	t.Calls = append(t.Calls, call)
+	return l.save(name, t)
+}
+
+// Replace swaps the whole tape for a new recording.
+func (l *Library) Replace(name string, calls []*Call) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.save(name, &Tape{Version: Version, Calls: calls})
+}
+
+// save writes to a temporary file first, so a crash leaves either the old tape or the new one.
+func (l *Library) save(name string, t *Tape) error {
+	file, err := l.file(name)
+	if err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(t); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".tape-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(buf.Bytes())
+	if err == nil {
+		err = tmp.Chmod(0o644)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), file)
+}
+
+type Info struct {
+	Name  string `json:"name"`
+	Calls int    `json:"calls"`
+	Error string `json:"error,omitempty"`
+}
+
+func (l *Library) List() ([]Info, error) {
+	infos := []Info{}
+	err := filepath.WalkDir(l.dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		rel, _ := filepath.Rel(l.dir, path)
+		name, ok := strings.CutSuffix(filepath.ToSlash(rel), ".tape.json")
+		if d.IsDir() || !ok || !nameRule.MatchString(name) {
+			return nil
+		}
+		info := Info{Name: name}
+		if t, err := l.Load(name); err != nil {
+			info.Error = err.Error()
+		} else {
+			info.Calls = len(t.Calls)
+		}
+		infos = append(infos, info)
+		return nil
+	})
+	sort.Slice(infos, func(i, j int) bool { return infos[i].Name < infos[j].Name })
+	return infos, err
+}

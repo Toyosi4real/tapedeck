@@ -1,0 +1,90 @@
+package tape
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"
+
+func TestKeyIgnoresOrderSpacingAndSecrets(t *testing.T) {
+	m := Matcher{Ignore: []string{"metadata.user_id", "messages.id"}}
+	_, a := m.Prepare("POST", "/v1/messages", "", []byte(`{"model":"m","n":12345678901234567890,"messages":[{"id":1,"content":"hi `+secret+`"}],"metadata":{"user_id":"a"}}`))
+	r, b := m.Prepare("POST", "/v1/messages", "key=hidden", []byte(`{ "metadata": {"user_id":"b"}, "messages":[{"content":"hi sk-ant-api03-zyxwvutsrqponmlkjihgfedcba","id":2}], "n":12345678901234567890, "model":"m" }`))
+	if a != b {
+		t.Fatal("equal requests have different keys")
+	}
+	if strings.Contains(string(r.Body), "zyxw") || strings.Contains(r.Path, "hidden") {
+		t.Fatalf("secret kept: %s %s", r.Path, r.Body)
+	}
+	if _, c := m.Prepare("POST", "/v1/messages", "", []byte(`{"model":"m","n":12345678901234567891,"messages":[{"content":"hi [redacted]"}],"metadata":{}}`)); c == a {
+		t.Fatal("large numbers were rounded")
+	}
+	if m.Key(r) != b {
+		t.Fatal("a stored request has a different key from the live one")
+	}
+}
+
+func TestClosestExplainsTheDifference(t *testing.T) {
+	m := Matcher{}
+	old, _ := m.Prepare("POST", "/v1", "", []byte(`{"model":"a","messages":[{"content":"one"}],"max_tokens":5}`))
+	far, _ := m.Prepare("POST", "/v1", "", []byte(`{"x":1}`))
+	now, _ := m.Prepare("POST", "/v1", "", []byte(`{"model":"a","messages":[{"content":"two"},{"content":"three"}],"max_tokens":5}`))
+	d := m.Closest(now, []*Call{{Request: far}, {Request: old}})
+	if len(d) != 2 || d[0] != (Difference{"messages[0].content", `"one"`, `"two"`}) || d[1].Path != "messages[1]" || d[1].Recorded != "(missing)" {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestTidyKeepsEventsWhole(t *testing.T) {
+	whole := "data: {\"t\":\"caf\u00e9 " + secret + "\"}\n\ndata: two\n\n"
+	cut := strings.Index(whole, "\u00e9") + 1 // inside a character
+	raw := []RawChunk{{1, []byte(whole[:cut])}, {2, []byte(whole[cut : cut+12])}, {3, []byte(whole[cut+12:])}}
+	got := Tidy(raw, "text/event-stream; charset=utf-8")
+	text := ""
+	for _, c := range got {
+		if c.Base64 != "" || !strings.HasSuffix(c.Text, "\n\n") {
+			t.Fatalf("split event: %+v", c)
+		}
+		text += c.Text
+	}
+	if text != strings.ReplaceAll(whole, secret, "[redacted]") {
+		t.Fatalf("%q", text)
+	}
+	bin := []byte{0xff, 0xfe, 0}
+	if b := Tidy([]RawChunk{{1, bin}}, "image/png")[0].Bytes(); string(b) != string(bin) {
+		t.Fatal("binary data changed")
+	}
+}
+
+func TestLibrary(t *testing.T) {
+	dir := t.TempDir()
+	l := NewLibrary(filepath.Join(dir, "tapes"))
+	for _, bad := range []string{"", "../x", "a/../b", "/etc/x", "a//b", ".hidden", "a/.git", "a b", `a\b`, "a/"} {
+		if _, err := l.Load(bad); err == nil {
+			t.Errorf("name %q was accepted", bad)
+		}
+	}
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			if err := l.Append("suite/one", &Call{Key: "k", Response: Response{Chunks: []Chunk{}}}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	list, err := l.List()
+	if err != nil || len(list) != 1 || list[0] != (Info{Name: "suite/one", Calls: 20}) {
+		t.Fatalf("%+v %v", list, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tapes", "bad.tape.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append("bad", &Call{}); err == nil {
+		t.Fatal("a damaged tape was overwritten")
+	}
+}

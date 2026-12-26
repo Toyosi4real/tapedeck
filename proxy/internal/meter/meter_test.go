@@ -1,0 +1,77 @@
+package meter
+
+import (
+	"math"
+	"sync"
+	"testing"
+
+	"github.com/Toyosi4real/tapedeck/proxy/internal/tape"
+)
+
+func TestReadUsage(t *testing.T) {
+	const sse = "text/event-stream"
+	cases := []struct {
+		name, kind, body string
+		want             *tape.Usage
+	}{
+		{"anthropic", "application/json", `{"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":3,"cache_creation_input_tokens":7,"cache_creation":{"ephemeral_5m_input_tokens":3,"ephemeral_1h_input_tokens":4}}}`, &tape.Usage{Input: 10, Output: 5, CacheRead: 3, CacheWrite5m: 3, CacheWrite1h: 4}},
+		{"anthropic stream", sse, "event: message_start\ndata: {\"message\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\ndata: {\"delta\":{\"text\":\"\\\"usage\\\"\"}}\n\ndata: {\"usage\":{\"output_tokens\":42}}\n\n", &tape.Usage{Input: 10, Output: 42}},
+		{"anthropic stream that repeats the cache total", sse, "data: {\"message\":{\"usage\":{\"input_tokens\":2,\"output_tokens\":1,\"cache_creation_input_tokens\":4247,\"cache_creation\":{\"ephemeral_1h_input_tokens\":4247}}}}\n\ndata: {\"usage\":{\"input_tokens\":2,\"output_tokens\":4,\"cache_creation_input_tokens\":4247}}\n\n", &tape.Usage{Input: 2, Output: 4, CacheWrite1h: 4247}},
+		{"openai chat", "application/json", `{"usage":{"prompt_tokens":100,"completion_tokens":9,"prompt_tokens_details":{"cached_tokens":60}}}`, &tape.Usage{Input: 40, Output: 9, CacheRead: 60}},
+		{"openai responses stream", sse, "data: {\"response\":{\"usage\":{\"input_tokens\":100,\"output_tokens\":9,\"input_tokens_details\":{\"cached_tokens\":60}}}}\n\ndata: [DONE]\n\n", &tape.Usage{Input: 40, Output: 9, CacheRead: 60}},
+		{"none", sse, "data: {\"usage\":null}\n\n", nil},
+	}
+	for _, c := range cases {
+		got := ReadUsage([]byte(c.body), c.kind)
+		if (got == nil) != (c.want == nil) || (got != nil && *got != *c.want) {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestPrices(t *testing.T) {
+	p, err := LoadPrices("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(model string, u tape.Usage, want float64) {
+		t.Helper()
+		if got, ok := p.Cost(model, &u); !ok || math.Abs(got-want) > 1e-12 {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	}
+	check("claude-opus-5-6", tape.Usage{Input: 1e6, Output: 1e6, CacheRead: 1e6}, 24.2)
+	check("claude-haiku-5-5", tape.Usage{Input: 2, Output: 4, CacheRead: 7057, CacheWrite1h: 163}, 0.00010537) // a real call and what it was billed
+	check("claude-haiku-5-5", tape.Usage{Input: 2, Output: 4, CacheWrite1h: 4247}, 0.0008516)                  // another
+	check("claude-haiku-5-5", tape.Usage{Input: 200_000}, 0.1)
+	if _, ok := p.Cost("mystery", &tape.Usage{}); ok {
+		t.Error("an unknown model was priced")
+	}
+	if _, err := p.WorstCase("mystery", []byte(`{"max_tokens":1}`)); err == nil {
+		t.Error("an unknown model passed the limit check")
+	}
+	if _, err := p.WorstCase("claude-opus-5-6", []byte(`{}`)); err == nil {
+		t.Error("unlimited output passed the limit check")
+	}
+}
+
+func TestBudgetHoldsUnderLoad(t *testing.T) {
+	b := NewBudget(1)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	allowed := 0
+	for range 200 {
+		wg.Go(func() {
+			if b.Reserve(0.1) == nil {
+				mu.Lock()
+				allowed++
+				mu.Unlock()
+				b.Settle(0.1, 0.1)
+			}
+		})
+	}
+	wg.Wait()
+	if got := b.Totals(); got.SpentUSD > 1+1e-9 || got.ReservedUSD > 1e-9 || allowed < 9 {
+		t.Fatalf("%+v after %d calls", got, allowed)
+	}
+}

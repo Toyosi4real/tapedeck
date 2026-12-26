@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tapedeck"
+version = "0.1.0"
+description = "Record calls to AI models once, then replay them in pytest."
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = []
+
+[project.entry-points.pytest11]
+tapedeck = "tapedeck.plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+tapedeck = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-p pytester -p tapedeck.plugin"

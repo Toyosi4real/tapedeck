@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from tapedeck import Tapedeck, TapedeckError, default_mode
+from tapedeck.plugin import _tape_name
+
+BINARY = str(Path(__file__).parents[2] / "bin" / "tapedeck")
+
+
+class Provider(ThreadingHTTPServer):
+    calls = 0
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.calls += 1
+        body = json.dumps({"answer": self.server.calls}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+@pytest.fixture
+def provider():
+    server = Provider(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def project(pytester: pytest.Pytester, provider: Provider, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("TAPEDECK_BIN", BINARY)
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[1] / "src"))
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("TAPEDECK_MODE", raising=False)
+    pytester.makeini(f"[pytest]\ntapedeck_upstreams = anthropic=http://127.0.0.1:{provider.server_port}\n")
+    pytester.makeconftest(
+        """
+        import json, urllib.request, pytest
+
+        @pytest.fixture
+        def ask(tape):
+            def ask(text="hi"):
+                request = urllib.request.Request(tape.url("anthropic") + "/v1/messages", json.dumps({"text": text}).encode())
+                with urllib.request.urlopen(request) as response:
+                    return json.load(response)["answer"]
+            return ask
+        """
+    )
+
+    def run(code: str, *args: str) -> pytest.RunResult:
+        pytester.makepyfile(test_app=code)
+        return pytester.runpytest_subprocess("-p", "tapedeck.plugin", *args)
+
+    return run
+
+
+def test_records_once_then_replays(project, provider, pytester):
+    code = "def test_a(ask): assert ask() == 1\ndef test_b(ask): assert ask() == 2"
+    project(code).assert_outcomes(passed=2)
+    project(code, "--tapedeck-mode=replay").assert_outcomes(passed=2)
+    assert provider.calls == 2
+    assert sorted(p.name for p in pytester.path.joinpath("tapes/test_app").iterdir()) == ["test_a.tape.json", "test_b.tape.json"]
+
+
+def test_ci_never_calls_out(project, provider, monkeypatch):
+    monkeypatch.setenv("CI", "true")
+    result = project("def test_a(ask): ask()")
+    result.assert_outcomes(failed=1)
+    assert provider.calls == 0
+
+
+def test_a_failed_test_keeps_the_old_tape(project, provider):
+    project("def test_a(ask): assert ask() == 1").assert_outcomes(passed=1)
+    project("def test_a(ask): assert ask() == 'never'", "--tapedeck-mode=record").assert_outcomes(failed=1)
+    assert provider.calls == 2
+    project("def test_a(ask): assert ask() == 1").assert_outcomes(passed=1)
+    project("def test_a(ask): assert ask() == 3", "--tapedeck-mode=record").assert_outcomes(passed=1)
+    project("def test_a(ask): assert ask() == 3").assert_outcomes(passed=1)
+
+
+def test_tests_can_share_a_named_tape(project, provider):
+    project(
+        """
+        import pytest
+
+        @pytest.mark.tape("shared/greeting")
+        @pytest.mark.parametrize("n", [1, 2])
+        def test_a(ask, n): assert ask() == 1
+        """
+    ).assert_outcomes(passed=2)
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize(
+    "nodeid, name",
+    [
+        ("tests/test_chat.py::TestA::test_b", "tests/test_chat/TestA/test_b"),
+        ("test_x.py::test_y[a/../b c]", "test_x/test_y-a/_/b-c"),
+        ("test_x.py::test_y[\u00e9]", "test_x/test_y"),
+    ],
+)
+def test_tape_names(nodeid, name):
+    assert _tape_name(nodeid) == name
+
+
+def test_errors_are_clear(tmp_path):
+    with pytest.raises(TapedeckError, match="Could not find the Tapedeck proxy"):
+        Tapedeck(binary="/nowhere/tapedeck")
+    with pytest.raises(TapedeckError, match="--upstream needs name=url"):
+        Tapedeck(str(tmp_path), binary=BINARY, upstreams={"Bad Name": "x"})
+    with Tapedeck(str(tmp_path), binary=BINARY) as deck:
+        with pytest.raises(TapedeckError, match="tape name may only use"):
+            deck.session("../outside", "auto")
+        with pytest.raises(TapedeckError, match="no provider called 'gemini'"):
+            deck.session("a", "auto").url("gemini")
+    assert default_mode({"CI": "1"}) == "replay"
+    with pytest.raises(TapedeckError, match="Use auto"):
+        default_mode({"TAPEDECK_MODE": "reply"})

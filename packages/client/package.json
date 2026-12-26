@@ -1,0 +1,11 @@
+{
+  "name": "@tapedeck/client",
+  "version": "0.1.0",
+  "description": "Record calls to AI models once, then replay them in tests.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "exports": { ".": "./dist/index.js", "./transcript": "./dist/transcript.js", "./diff": "./dist/diff.js" },
+  "bin": { "tapedeck-tools": "./dist/cli.js" },
+  "files": ["dist"]
+}

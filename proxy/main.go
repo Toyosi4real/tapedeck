@@ -1,0 +1,110 @@
+// Tapedeck records calls to AI models and plays them back.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Toyosi4real/tapedeck/proxy/internal/meter"
+	"github.com/Toyosi4real/tapedeck/proxy/internal/server"
+	"github.com/Toyosi4real/tapedeck/proxy/internal/tape"
+	"github.com/Toyosi4real/tapedeck/proxy/internal/ui"
+)
+
+type list []string
+
+func (l *list) String() string     { return strings.Join(*l, ",") }
+func (l *list) Set(s string) error { *l = append(*l, s); return nil }
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "tapedeck:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	port := flag.Int("port", 4141, "port on this computer, or 0 for any free one")
+	dir := flag.String("tapes", "tapes", "folder that holds the tapes")
+	name := flag.String("tape", "default", "tape for apps that do not open a session")
+	modeName := flag.String("mode", "auto", "auto, replay, record or pass")
+	limit := flag.Float64("budget", 0, "most to spend in dollars before calls are refused (0 means no limit)")
+	speed := flag.Float64("speed", 0, "replay speed: 1 is as recorded, 0 is without waiting")
+	prices := flag.String("prices", "", "JSON file with more model prices")
+	child := flag.Bool("child", false, "print the address as JSON, and stop when standard input closes")
+	var ignore, upstream list
+	flag.Var(&ignore, "ignore", "body field to ignore when matching, such as metadata.user_id (repeatable)")
+	flag.Var(&upstream, "upstream", "provider as name=url (repeatable)")
+	flag.Parse()
+
+	mode, err := server.ParseMode(*modeName)
+	if err != nil {
+		return err
+	}
+	if *limit < 0 || *speed < 0 {
+		return errors.New("--budget and --speed cannot be negative")
+	}
+	upstreams := map[string]*url.URL{}
+	for _, u := range append([]string{"anthropic=https://api.anthropic.com", "openai=https://api.openai.com"}, upstream...) {
+		key, address, _ := strings.Cut(u, "=")
+		parsed, err := url.Parse(address)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || !regexp.MustCompile(`^[a-z][a-z0-9-]*$`).MatchString(key) || key == "s" {
+			return fmt.Errorf("--upstream needs name=url, not %q", u)
+		}
+		upstreams[key] = parsed
+	}
+	priceList, err := meter.LoadPrices(*prices)
+	if err != nil {
+		return err
+	}
+	srv, err := server.New(server.Config{
+		Library: tape.NewLibrary(*dir), Matcher: tape.Matcher{Ignore: ignore}, Prices: priceList, Budget: meter.NewBudget(*limit),
+		Upstreams: upstreams, Mode: mode, Tape: *name, Speed: *speed, UI: ui.Files(),
+	})
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
+	if err != nil {
+		return err
+	}
+	address := "http://" + listener.Addr().String()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *child {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"url": address})
+		go func() { // the program that started us has ended, however it ended
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+	} else {
+		fmt.Printf("Tapedeck is running at %s (%s mode, tapes in %s)\n\n  ANTHROPIC_BASE_URL=%s/anthropic\n  OPENAI_BASE_URL=%s/openai/v1\n\n", address, mode, *dir, address, address)
+	}
+	h := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- h.Serve(listener) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	grace, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if h.Shutdown(grace) != nil {
+		_ = h.Close() // open dashboards and unfinished streams
+	}
+	return srv.Close()
+}

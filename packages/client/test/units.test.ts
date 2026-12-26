@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { checkTape, defaultMode, diffJson, diffWords, parseTape, readRequest, readResponse, type Call, type Tape } from '../src/index.ts';
+
+const call = (over: Partial<Call> = {}): Call => ({ key: 'k', at: '2026-01-01T00:00:00Z', provider: 'anthropic', request: { method: 'POST', path: '/v1/messages', body: {} }, response: { status: 200, contentType: 'application/json', chunks: [] }, ...over });
+const stream = (...events: object[]) => ({ status: 200, contentType: 'text/event-stream', chunks: events.map((e, i) => ({ atMs: i * 10, text: `data: ${JSON.stringify(e)}\n\n` })) });
+
+test('reads requests from all three formats', () => {
+  const anthropic = readRequest({ method: 'POST', path: '/v1/messages', body: { model: 'm', max_tokens: 5, system: [{ type: 'text', text: 'Be kind' }], tools: [{ name: 'look' }], messages: [{ role: 'user', content: 'Hi' }, { role: 'assistant', content: [{ type: 'tool_use', name: 'look', input: { a: 1 } }] }, { role: 'user', content: [{ type: 'tool_result', content: [{ type: 'text', text: 'seen' }] }, { type: 'image' }] }] } });
+  assert.deepEqual(anthropic, {
+    system: 'Be kind', tools: ['look'], settings: { max_tokens: 5 },
+    turns: [{ role: 'user', parts: [{ kind: 'text', text: 'Hi' }] }, { role: 'assistant', parts: [{ kind: 'tool_call', name: 'look', text: '{\n  "a": 1\n}' }] }, { role: 'user', parts: [{ kind: 'tool_result', text: 'seen' }, { kind: 'other', name: 'image', text: '(image content)' }] }],
+  });
+  const chat = readRequest({ method: 'POST', path: '/v1/chat/completions', body: { messages: [{ role: 'developer', content: 'Be kind' }, { role: 'assistant', content: null, tool_calls: [{ function: { name: 'look', arguments: '{"a":1}' } }] }, { role: 'tool', content: 'seen' }] } });
+  assert.equal(chat.system, 'Be kind');
+  assert.deepEqual(chat.turns.map((t) => t.parts[0]!.kind), ['tool_call', 'tool_result']);
+  const responses = readRequest({ method: 'POST', path: '/v1/responses', body: { instructions: 'Be kind', input: [{ role: 'user', content: [{ type: 'input_text', text: 'Hi' }] }, { type: 'function_call', name: 'look', arguments: '{}' }, { type: 'function_call_output', output: 'seen' }] } });
+  assert.deepEqual(responses.turns.map((t) => [t.role, t.parts[0]!.kind]), [['user', 'text'], ['assistant', 'tool_call'], ['tool', 'tool_result']]);
+});
+
+test('reads streams part way through, and tool calls that arrive mixed together', () => {
+  const s = stream(
+    { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: 'a', arguments: '{"x"' } }, { index: 1, function: { name: 'b', arguments: '{' } }] } }] },
+    { choices: [{ delta: { tool_calls: [{ index: 1, function: { arguments: '}' } }, { index: 0, function: { arguments: ':1}' } }] }, finish_reason: 'tool_calls' }] },
+  );
+  assert.deepEqual(readResponse(s).turn.parts, [{ kind: 'tool_call', name: 'a', text: '{\n  "x": 1\n}' }, { kind: 'tool_call', name: 'b', text: '{}' }]);
+  assert.equal(readResponse(s, 5).stopReason, null);
+  assert.equal(readResponse(s, 5).turn.parts[0]!.text, '{"x"');
+  assert.deepEqual(readResponse(stream({ type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: 'Hi' }, { type: 'response.completed', response: { status: 'completed' } })), { turn: { role: 'assistant', parts: [{ kind: 'text', text: 'Hi' }] }, stopReason: 'completed', error: null });
+  assert.equal(readResponse(stream({ type: 'error', error: { type: 'overloaded_error', message: 'Busy' } })).error, 'Busy');
+});
+
+test('compares JSON and text', () => {
+  assert.deepEqual(diffJson({ a: [1, { b: 2 }], c: 1 }, { a: [1, { b: 3 }, 4], c: 1 }).map((d) => d.path), ['a[1].b', 'a[2]']);
+  assert.deepEqual(diffJson({ a: null }, {}), [{ path: 'a', before: null, after: undefined }]);
+  assert.deepEqual(diffWords('the cat sat', 'the dog sat'), [{ kind: 'same', text: 'the ' }, { kind: 'del', text: 'cat' }, { kind: 'add', text: 'dog' }, { kind: 'same', text: ' sat' }]);
+  assert.deepEqual(diffWords('it should reach you by Thursday. Bye', 'it is on its way. Bye').map((p) => p.kind), ['same', 'del', 'add', 'same']);
+  for (const [a, b] of [['', ''], ['', 'x y'], ['x y', ''], ['a a b a', 'a b a a'], ['one  two\nthree', 'one two\nthree four']] as const) {
+    const d = diffWords(a, b);
+    assert.equal(d.filter((p) => p.kind !== 'add').map((p) => p.text).join(''), a);
+    assert.equal(d.filter((p) => p.kind !== 'del').map((p) => p.text).join(''), b);
+  }
+});
+
+test('finds secrets even when they were streamed in pieces', () => {
+  const delta = (text: string) => ({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } });
+  const tape: Tape = { version: 1, calls: [
+    call({ response: stream(delta('key: sk-ant-api0'), delta('3-abcdefghijklmnop')) }),
+    call({ request: { method: 'POST', path: '/', body: { content: 'write to jo@company.com, not a@example.com' } } }),
+    call({ request: { method: 'POST', path: '/', body: { content: 'a@example.com' } } }),
+    call({ response: { status: 400, chunks: [] } }),
+  ] };
+  assert.deepEqual(checkTape(tape).map((p) => [p.call, p.text.split(':')[0]]), [[1, 'looks like it contains a secret'], [2, 'contains an email address'], [4, 'recorded an error (HTTP 400)']]);
+});
+
+test('refuses files that are not tapes, and unknown modes', () => {
+  assert.throws(() => parseTape('{'), /not valid JSON/);
+  assert.throws(() => parseTape('{"a":1}'), /not a Tapedeck tape/);
+  assert.throws(() => parseTape('{"version":9,"calls":[]}'), /version 9/);
+  assert.equal(defaultMode({ CI: 'true' }), 'replay');
+  assert.equal(defaultMode({}), 'auto');
+  assert.throws(() => defaultMode({ TAPEDECK_MODE: 'reply' }), /Use auto/);
+});
+
+test('command line: check, show and diff', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tapedeck-cli-'));
+  const answer = (text: string) => call({ model: 'm\u001b[31m', request: { method: 'POST', path: '/v1/messages', body: { messages: [{ role: 'user', content: 'Q' }] } }, response: { status: 200, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ content: [{ type: 'text', text }] }) }] } });
+  await fs.writeFile(path.join(dir, 'a.tape.json'), JSON.stringify({ version: 1, calls: [answer('red car')] }));
+  await fs.writeFile(path.join(dir, 'b.tape.json'), JSON.stringify({ version: 1, calls: [answer('blue car')] }));
+  const run = (...args: string[]) => new Promise<{ code: number; out: string }>((resolve) => {
+    execFile(process.execPath, [path.join(import.meta.dirname, '../src/cli.ts'), ...args], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } }, (e, out, err) => resolve({ code: Number(e?.code ?? 0), out: out + err }));
+  });
+  const [check, show, same, diff, missing, help] = await Promise.all([run('check', '.'), run('show', 'a.tape.json'), run('diff', 'a.tape.json', 'a.tape.json'), run('diff', 'a.tape.json', 'b.tape.json'), run('show', 'none'), run()]);
+  assert.deepEqual([check.code, show.code, same.code, diff.code, missing.code, help.code], [0, 0, 0, 1, 2, 2]);
+  assert.match(check.out, /2 tapes checked, 0 problems/);
+  assert.match(show.out, /red car/);
+  assert.ok(!show.out.includes('\u001b[31m'), 'terminal codes from a tape were printed');
+  assert.match(diff.out, /\[-red-\]\{\+blue\+\} car/);
+  await fs.rm(dir, { recursive: true });
+});

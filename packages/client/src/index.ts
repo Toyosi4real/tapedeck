@@ -1,0 +1,118 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createInterface } from 'node:readline';
+
+export * from './tape.ts';
+export * from './transcript.ts';
+export * from './diff.ts';
+export { checkTape, type Problem } from './check.ts';
+
+/** auto: replay what is on the tape, record the rest. replay: never call out. record: replace the tape. pass: no tapes. */
+export type Mode = 'auto' | 'replay' | 'record' | 'pass';
+
+export interface Options {
+  /** Folder that holds the tapes. Default: `tapes`. */
+  tapes?: string;
+  /** Most to spend, in dollars, before calls are refused. */
+  budgetUsd?: number;
+  /** Body fields that change on every run, such as `metadata.user_id`. */
+  ignore?: string[];
+  /** Extra providers, or other addresses for `anthropic` and `openai`. */
+  upstreams?: Record<string, string>;
+  /** Replay speed. 1 is as recorded, 0 (the default) is without waiting. */
+  speed?: number;
+  /** JSON file with more model prices. */
+  prices?: string;
+  /** Path of the proxy. Default: `$TAPEDECK_BIN`, then `tapedeck` on the PATH. */
+  binary?: string;
+}
+
+export interface Session {
+  /** Address to give the provider's library, for example `new Anthropic({ baseURL: session.url('anthropic') })`. */
+  url(provider: string): string;
+  /** Ends the session. In record mode the new tape is only saved when `ok` is true. */
+  finish(ok: boolean): Promise<{ calls: number; unused: number }>;
+}
+
+export const defaultMode = (env: NodeJS.ProcessEnv = process.env): Mode => {
+  const wanted = env.TAPEDECK_MODE;
+  if (!wanted) return env.CI ? 'replay' : 'auto';
+  if (!['auto', 'replay', 'record', 'pass'].includes(wanted)) throw new Error(`TAPEDECK_MODE is "${wanted}". Use auto, replay, record or pass.`);
+  return wanted as Mode;
+};
+
+export class Tapedeck {
+  readonly url: string;
+  readonly #child: ChildProcess;
+  private constructor(url: string, child: ChildProcess) { this.url = url; this.#child = child; }
+
+  /** Starts a proxy on a free port. It stops by itself when this program ends, even after a crash. */
+  static async start(o: Options = {}): Promise<Tapedeck> {
+    const binary = o.binary ?? process.env.TAPEDECK_BIN ?? 'tapedeck';
+    const args = ['--child', '--port', '0', '--tapes', o.tapes ?? 'tapes'];
+    if (o.budgetUsd !== undefined) args.push('--budget', String(o.budgetUsd));
+    if (o.speed !== undefined) args.push('--speed', String(o.speed));
+    if (o.prices) args.push('--prices', o.prices);
+    for (const field of o.ignore ?? []) args.push('--ignore', field);
+    for (const [name, url] of Object.entries(o.upstreams ?? {})) args.push('--upstream', `${name}=${url}`);
+
+    const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
+    const lines = createInterface({ input: child.stdout });
+    const url = await new Promise<string>((resolve, reject) => {
+      lines.once('line', (line) => {
+        try { resolve((JSON.parse(line) as { url: string }).url); } catch { reject(new Error(`Unexpected output from ${binary}: ${line}`)); }
+      });
+      child.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'ENOENT' ? new Error(`Could not find the Tapedeck proxy at "${binary}". Build it, then set TAPEDECK_BIN to its path.`) : e));
+      child.once('close', (code) => reject(new Error(stderr.trim() || `The Tapedeck proxy stopped with code ${code}`)));
+    });
+    // The proxy must not keep this program running once its own work is done.
+    child.unref();
+    for (const pipe of [child.stdin, child.stdout, child.stderr]) (pipe as unknown as { unref(): void }).unref();
+    return new Tapedeck(url, child);
+  }
+
+  async #post<T>(path: string, body: unknown): Promise<T> {
+    const response = await fetch(`${this.url}/_tapedeck/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await response.json() as T & { error?: { message: string } };
+    if (!response.ok) throw new Error(data.error?.message ?? `Tapedeck answered with HTTP ${response.status}`);
+    return data;
+  }
+
+  async session(tape: string, mode: Mode = defaultMode()): Promise<Session> {
+    const { id, urls } = await this.#post<{ id: string; urls: Record<string, string> }>('sessions', { tape, mode });
+    return {
+      url: (provider) => {
+        const url = urls[provider];
+        if (!url) throw new Error(`Tapedeck has no provider called "${provider}". It knows ${Object.keys(urls).join(', ')}.`);
+        // The two libraries expect different things from a base address.
+        return provider === 'openai' ? `${url}/v1` : url;
+      },
+      finish: (ok) => this.#post(`sessions/${id}/finish`, { ok }),
+    };
+  }
+
+  /**
+   * Runs a function against a tape, usually one test. If it throws, a new recording is thrown
+   * away and the old tape stays.
+   */
+  async withTape<T>(tape: string, run: (session: Session) => Promise<T>, options: { mode?: Mode; allRecordingsUsed?: boolean } = {}): Promise<T> {
+    const session = await this.session(tape, options.mode);
+    let result: T;
+    try { result = await run(session); } catch (error) {
+      await session.finish(false).catch(() => { /* the first error matters more */ });
+      throw error;
+    }
+    const { unused } = await session.finish(true);
+    if (options.allRecordingsUsed && unused > 0) throw new Error(`${unused} recorded call${unused > 1 ? 's were' : ' was'} never made. Record tape "${tape}" again if that is intended.`);
+    return result;
+  }
+
+  async close(): Promise<void> {
+    if (this.#child.exitCode !== null || this.#child.signalCode !== null) return;
+    const closed = new Promise((resolve) => this.#child.once('exit', resolve));
+    this.#child.ref();
+    this.#child.stdin?.end();
+    await closed;
+  }
+}

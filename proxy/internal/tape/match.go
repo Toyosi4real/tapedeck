@@ -1,0 +1,188 @@
+package tape
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Matcher turns requests into keys. Requests with the same key get the same recording.
+type Matcher struct {
+	// Ignore lists body fields that change on every run, such as "metadata.user_id".
+	Ignore []string
+}
+
+// Prepare builds the stored form of a request and its key. Secrets are removed first, so the
+// key is the same whether it is worked out from a live request or from a tape.
+func (m Matcher) Prepare(method, path, rawQuery string, body []byte) (Request, string) {
+	if q, err := url.ParseQuery(rawQuery); err == nil && len(q) > 0 {
+		for _, secret := range []string{"key", "api_key", "api-key", "access_token"} {
+			q.Del(secret)
+		}
+		if e := q.Encode(); e != "" {
+			path += "?" + e
+		}
+	}
+	r := Request{Method: method, Path: path}
+	if len(body) > 0 {
+		if v, err := decode(Redact(body)); err == nil {
+			r.Body = encode(v)
+		} else {
+			r.Body = encode(string(Redact(bytes.ToValidUTF8(body, []byte("\uFFFD")))))
+		}
+	}
+	return r, m.Key(r)
+}
+
+func (m Matcher) Key(r Request) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\n%s\n", r.Method, r.Path)
+	h.Write(encode(m.view(r)))
+	return hex.EncodeToString(h.Sum(nil))[:32]
+}
+
+func (m Matcher) view(r Request) any {
+	v, err := decode(r.Body)
+	if err != nil {
+		return nil
+	}
+	for _, path := range m.Ignore {
+		remove(v, strings.Split(path, "."))
+	}
+	return v
+}
+
+// decode keeps numbers as written, so large integers survive.
+func decode(b []byte) (any, error) {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return nil, err
+	}
+	if d.More() {
+		return nil, fmt.Errorf("more than one JSON value")
+	}
+	return v, nil
+}
+
+// encode sorts object keys, so field order never matters.
+func encode(v any) []byte {
+	var buf bytes.Buffer
+	e := json.NewEncoder(&buf)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		panic(err) // only values that came from JSON get here
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n")
+}
+
+func remove(v any, path []string) {
+	switch x := v.(type) {
+	case map[string]any:
+		if len(path) == 1 {
+			delete(x, path[0])
+		} else if next, ok := x[path[0]]; ok {
+			remove(next, path[1:])
+		}
+	case []any: // a list applies the rest of the path to every item
+		for _, item := range x {
+			remove(item, path)
+		}
+	}
+}
+
+var secrets = regexp.MustCompile(strings.Join([]string{
+	`sk-[A-Za-z0-9_-]{16,}`, `gh[pousr]_[A-Za-z0-9]{30,}`, `github_pat_[A-Za-z0-9_]{30,}`, `AKIA[0-9A-Z]{16}`,
+	`AIza[A-Za-z0-9_-]{30,}`, `xox[abprs]-[A-Za-z0-9-]{10,}`, `Bearer [A-Za-z0-9._~+/-]{20,}=*`,
+}, "|"))
+
+// Redact hides common kinds of API key. It is a safety net, not a guarantee.
+func Redact(b []byte) []byte { return secrets.ReplaceAll(b, []byte("[redacted]")) }
+
+type Difference struct {
+	Path     string `json:"path"`
+	Recorded string `json:"recorded"`
+	Received string `json:"received"`
+}
+
+// Closest finds the recording most like a request that had no match, and says what differs.
+// This is what turns "no recording found" into something a person can fix.
+func (m Matcher) Closest(r Request, calls []*Call) []Difference {
+	var best []Difference
+	for _, c := range calls {
+		if c.Request.Path != r.Path || c.Request.Method != r.Method {
+			continue
+		}
+		diffs := []Difference{}
+		compare("", m.view(c.Request), m.view(r), &diffs)
+		if len(diffs) > 0 && (best == nil || len(diffs) < len(best)) {
+			best = diffs
+		}
+	}
+	return best
+}
+
+func compare(path string, a, b any, out *[]Difference) {
+	switch x := a.(type) {
+	case map[string]any:
+		if y, ok := b.(map[string]any); ok {
+			keys := map[string]bool{}
+			for k := range x {
+				keys[k] = true
+			}
+			for k := range y {
+				keys[k] = true
+			}
+			sorted := make([]string, 0, len(keys))
+			for k := range keys {
+				sorted = append(sorted, k)
+			}
+			sort.Strings(sorted)
+			for _, k := range sorted {
+				va, inA := x[k]
+				vb, inB := y[k]
+				if inA && inB {
+					compare(strings.TrimPrefix(path+"."+k, "."), va, vb, out)
+				} else {
+					*out = append(*out, Difference{strings.TrimPrefix(path+"."+k, "."), show(va, inA), show(vb, inB)})
+				}
+			}
+			return
+		}
+	case []any:
+		if y, ok := b.([]any); ok {
+			for i := range max(len(x), len(y)) {
+				p := fmt.Sprintf("%s[%d]", path, i)
+				if i < len(x) && i < len(y) {
+					compare(p, x[i], y[i], out)
+				} else if i < len(x) {
+					*out = append(*out, Difference{p, show(x[i], true), show(nil, false)})
+				} else {
+					*out = append(*out, Difference{p, show(nil, false), show(y[i], true)})
+				}
+			}
+			return
+		}
+	}
+	if !bytes.Equal(encode(a), encode(b)) {
+		*out = append(*out, Difference{path, show(a, true), show(b, true)})
+	}
+}
+
+func show(v any, present bool) string {
+	if !present {
+		return "(missing)"
+	}
+	s := []rune(string(encode(v)))
+	if len(s) > 120 {
+		return string(s[:117]) + "..."
+	}
+	return string(s)
+}

@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import Anthropic from '@anthropic-ai/sdk';
+import OpenAI from 'openai';
+import { Tapedeck, parseTape, readResponse, type Options, type Session } from '../src/index.ts';
+import { fakeProvider } from './provider.ts';
+
+const root = path.resolve(import.meta.dirname, '../../..');
+const binary = path.join(root, 'bin/tapedeck');
+
+async function setup(t: TestContext, options: Options = {}) {
+  const provider = await fakeProvider();
+  const tapes = await fs.mkdtemp(path.join(os.tmpdir(), 'tapedeck-'));
+  const deck = await Tapedeck.start({ binary, tapes, upstreams: { anthropic: provider.url, openai: provider.url }, ...options });
+  t.after(async () => { await deck.close(); provider.close(); await fs.rm(tapes, { recursive: true }); });
+  return { provider, tapes, deck };
+}
+const claude = (s: Session): Anthropic => new Anthropic({ apiKey: 'test-key', baseURL: s.url('anthropic') });
+const question = { model: 'claude-haiku-5-5', max_tokens: 500, messages: [{ role: 'user' as const, content: 'Weather?' }] };
+
+test('the official Anthropic library gets the same stream live and replayed', async (t) => {
+  const { provider, tapes, deck } = await setup(t);
+  const ask = (mode: 'auto' | 'replay') => deck.withTape('weather', async (s) => await claude(s).messages.stream(question).finalMessage(), { mode });
+  const live = await ask('auto');
+  assert.equal(live.stop_reason, 'tool_use');
+  assert.deepEqual(await ask('replay'), live);
+  assert.equal(provider.calls(), 1);
+  const tape = parseTape(await fs.readFile(path.join(tapes, 'weather.tape.json'), 'utf8'));
+  assert.deepEqual(readResponse(tape.calls[0]!.response), {
+    turn: { role: 'assistant', parts: [{ kind: 'text', text: 'Let me check the weather in Orl\u00e9ans.' }, { kind: 'tool_call', name: 'get_weather', text: '{\n  "city": "Orl\u00e9ans"\n}' }] },
+    stopReason: 'tool_use', error: null,
+  });
+  assert.equal(tape.calls[0]!.usage!.output, 30);
+  assert.ok(!JSON.stringify(tape).includes('test-key'));
+});
+
+test('the official OpenAI library works too', async (t) => {
+  const { provider, deck } = await setup(t);
+  const ask = (mode: 'auto' | 'replay') => deck.withTape('chat', async (s) => {
+    let text = '';
+    const stream = await new OpenAI({ apiKey: 'k', baseURL: s.url('openai') }).chat.completions.create({ model: 'some-model', stream: true, messages: [{ role: 'user', content: 'Hi' }] });
+    for await (const part of stream) text += part.choices[0]?.delta.content ?? '';
+    return text;
+  }, { mode });
+  assert.equal(await ask('auto'), 'Hello there');
+  assert.equal(await ask('replay'), 'Hello there');
+  assert.equal(provider.calls(), 1);
+});
+
+test('a missing recording fails at once and says what changed', async (t) => {
+  const { provider, deck } = await setup(t);
+  await deck.withTape('q', (s) => claude(s).messages.create(question), { mode: 'auto' });
+  const started = Date.now();
+  await assert.rejects(
+    deck.withTape('q', (s) => claude(s).messages.create({ ...question, max_tokens: 501 }), { mode: 'replay' }),
+    /max_tokens: recorded 500, received 501/,
+  );
+  assert.ok(Date.now() - started < 400, 'the library retried');
+  assert.equal(provider.calls(), 1);
+});
+
+test('the spending limit reaches the app as a clear error', async (t) => {
+  const { provider, deck } = await setup(t, { budgetUsd: 0.0001 });
+  await assert.rejects(deck.withTape('q', (s) => claude(s).messages.create(question), { mode: 'auto' }), /could cost up to/);
+  assert.equal(provider.calls(), 0);
+});
+
+test('a failed test keeps the old tape, and unused recordings can be reported', async (t) => {
+  const { deck } = await setup(t);
+  const ask = async (s: Session): Promise<string> => { const m = await claude(s).messages.create(question); return m.content[0]!.type === 'text' ? m.content[0]!.text : ''; };
+  assert.equal(await deck.withTape('q', ask, { mode: 'record' }), 'Answer 1');
+  await assert.rejects(deck.withTape('q', async (s) => { await ask(s); throw new Error('test failed'); }, { mode: 'record' }), /test failed/);
+  assert.equal(await deck.withTape('q', ask, { mode: 'replay' }), 'Answer 1');
+  await assert.rejects(deck.withTape('q', async () => {}, { mode: 'replay', allRecordingsUsed: true }), /1 recorded call was never made/);
+});
+
+test('the proxy ends with the program that started it, even after a crash', async (t) => {
+  const { tapes } = await setup(t);
+  const script = `import { Tapedeck } from ${JSON.stringify(path.join(import.meta.dirname, '../src/index.ts'))};
+    const deck = await Tapedeck.start(${JSON.stringify({ binary, tapes })}); console.log(deck.url);`;
+  const alive = (url: string): Promise<boolean> => fetch(url).then(() => true, () => false);
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], { timeout: 10_000 });
+  await sleep(200);
+  assert.equal(await alive(stdout.trim()), false, 'after a normal end');
+
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `${script} setInterval(() => {}, 1000);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const url = await new Promise<string>((resolve) => child.stdout.once('data', (d: Buffer) => resolve(d.toString().trim())));
+  assert.equal(await alive(url), true);
+  child.kill('SIGKILL');
+  await sleep(300);
+  assert.equal(await alive(url), false, 'after a crash');
+});
+
+test('a missing or broken proxy gives a useful error', async () => {
+  await assert.rejects(Tapedeck.start({ binary: '/nowhere/tapedeck' }), /Could not find the Tapedeck proxy/);
+  await assert.rejects(Tapedeck.start({ binary, upstreams: { 'Bad Name': 'x' } }), /--upstream needs name=url/);
+});
