@@ -1,33 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { readRequest, readResponse, type Part, type Turn } from '../../client/src/transcript.ts';
 import type { Recording } from './api.ts';
-import { count, money, ms } from './format.ts';
+import { Deck } from './Deck.tsx';
+import { count, money } from './format.ts';
 
 export function Detail({ recording, running, pinned, onPin }: { recording: Recording; running: boolean; pinned: boolean; onPin(): void }) {
   const { request, response, usage, costUsd } = recording;
-  const end = response.chunks.at(-1)?.atMs ?? 0;
   const [at, setAt] = useState<number | null>(null); // null shows the whole response
-  const [playing, setPlaying] = useState(false);
   const [raw, setRaw] = useState(false);
   const conversation = useMemo(() => readRequest(request), [request]);
   const answer = useMemo(() => readResponse(response, at ?? Infinity), [response, at]);
 
-  useEffect(() => {
-    if (!playing) return;
-    const started = performance.now() - (at ?? 0);
-    let frame = requestAnimationFrame(function step(now) {
-      const t = now - started;
-      if (t >= end) { setAt(null); setPlaying(false); return; }
-      setAt(t);
-      frame = requestAnimationFrame(step);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [playing, end]);
-
-  const play = (): void => {
-    if (!playing && at === null) setAt(0);
-    setPlaying(!playing);
-  };
   return (
     <article>
       <header className="head">
@@ -43,18 +26,12 @@ export function Detail({ recording, running, pinned, onPin }: { recording: Recor
         {recording.error && <p className="error pre">{recording.error}</p>}
       </header>
 
-      {response.chunks.length > 1 && (
-        <section className="track" aria-label="Stream playback">
-          <button className="play" onClick={play}>{playing ? 'Pause' : 'Play'}</button>
-          <Track times={response.chunks.map((c) => c.atMs)} end={end} at={at} onSeek={(t) => { setPlaying(false); setAt(t); }} />
-          <span className="num">{ms(at ?? end)}</span>
-        </section>
-      )}
+      {response.chunks.length > 1 && <Deck response={response} at={at} onSeek={setAt} />}
 
       <div className="transcript">
         {conversation.system && <TurnView turn={{ role: 'system', parts: [{ kind: 'text', text: conversation.system }] }} />}
         {conversation.turns.map((t, i) => <TurnView key={i} turn={t} />)}
-        {answer.turn.parts.length > 0 && <TurnView turn={answer.turn} fresh />}
+        {answer.turn.parts.length > 0 && <TurnView turn={answer.turn} fresh live={at !== null} />}
         {answer.error && <p className="error pre">{answer.error}</p>}
         {running && <p className="quiet">The answer appears here when the call finishes.</p>}
         {!running && response.chunks.length === 0 && !recording.error && <p className="quiet">The response was empty.</p>}
@@ -69,25 +46,11 @@ export function Detail({ recording, running, pinned, onPin }: { recording: Recor
   );
 }
 
-/** One mark for each piece of the stream, placed when it arrived, so pauses can be seen. */
-function Track({ times, end, at, onSeek }: { times: number[]; end: number; at: number | null; onSeek(ms: number): void }) {
-  const x = (t: number): number => (end === 0 ? 0 : (t / end) * 100);
-  const now = at ?? end;
-  return (
-    <div className="ticks">
-      <svg viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true">
-        {times.map((t, i) => <line key={i} x1={x(t)} x2={x(t)} y1="3" y2="17" className={t <= now ? 'past' : ''} vectorEffect="non-scaling-stroke" />)}
-      </svg>
-      <input type="range" aria-label="Position in the stream" min={0} max={end} step={1} value={Math.round(now)} aria-valuetext={ms(now)} onChange={(e) => onSeek(Number(e.target.value))} />
-    </div>
-  );
-}
-
 const LABEL: Record<Part['kind'], string> = { text: '', thinking: 'Thinking', tool_call: 'Calls', tool_result: 'Tool result', other: '' };
 
-function TurnView({ turn, fresh }: { turn: Turn; fresh?: boolean }) {
+function TurnView({ turn, fresh, live }: { turn: Turn; fresh?: boolean; live?: boolean }) {
   return (
-    <section className={fresh ? 'turn fresh' : 'turn'}>
+    <section className={`turn ${turn.role}${fresh ? ' fresh' : ''}${live ? ' playing' : ''}`}>
       <h3>{turn.role}</h3>
       <div>{turn.parts.map((p, i) => (
         <div key={i} className={`part ${p.kind}`}>

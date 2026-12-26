@@ -1,0 +1,62 @@
+import { useState } from 'react';
+import type { Entry, ProxyState } from './api.ts';
+import { Reels } from './Deck.tsx';
+import { money, ms } from './format.ts';
+
+const kindOf = (c: Entry): string => (c.status === 'blocked' || c.status === 'failed' ? 'stopped' : c.source);
+
+export function Overview({ calls, state, onSelect }: { calls: Entry[]; state: ProxyState | null; onSelect(key: string): void }) {
+  const [near, setNear] = useState<Entry | null>(null);
+  if (calls.length === 0) return <Welcome mode={state?.mode ?? 'auto'} />;
+  const done = calls.filter((c) => c.status === 'done');
+  const replays = done.filter((c) => c.source === 'replay');
+  const live = done.filter((c) => c.source === 'live');
+  const saved = replays.reduce((n, c) => n + (c.costUsd ?? 0), 0);
+  const time = live.length ? live.reduce((n, c) => n + c.durationMs, 0) / live.length : 0;
+  const stopped = calls.filter((c) => c.status === 'blocked' || c.status === 'failed').length;
+  const shown = calls.slice(0, 72).reverse();
+  const most = Math.max(...shown.map((c) => c.costUsd ?? 0), 1e-9);
+  const focus = near ?? shown.at(-1)!;
+  return (
+    <div className="overview">
+      <h2>{saved > 0 ? `Replays have saved you ${money(saved)}` : 'Recording. The next run is free.'}</h2>
+      <p className="lead">{replays.length} of {done.length} calls came from tape instead of the provider.</p>
+      <section className="meterbridge">
+        <header><p>{focus.model || focus.path}<span>{focus.status === 'running' ? 'running now' : focus.error ? focus.status : `${focus.source === 'live' ? 'paid' : 'saved'} ${focus.costUsd === null ? 'an unknown amount' : money(focus.costUsd)} in ${ms(focus.durationMs)}`}</span></p>
+          <ul><li className="live">Live, paid</li><li className="replay">Replayed, free</li>{stopped > 0 && <li className="stopped">Stopped</li>}</ul></header>
+        <div className="bars" onMouseLeave={() => setNear(null)}>{shown.map((c) => (
+          <button key={c.id} className={`${kindOf(c)}${c.status === 'running' ? ' running' : ''}`} aria-label={`Call ${c.id}, ${c.model || c.path}, ${kindOf(c)}`} onMouseEnter={() => setNear(c)} onFocus={() => setNear(c)} onClick={() => onSelect(`call:${c.id}`)}><i style={{ height: `${Math.max(4, ((c.costUsd ?? 0) / most) * 100)}%` }} /></button>
+        ))}</div>
+      </section>
+      <dl className="figures">
+        <div><dt>Average live call</dt><dd>{time ? ms(time) : 'none yet'}</dd></div>
+        <div><dt>Average replay</dt><dd>{replays.length ? ms(replays.reduce((n, c) => n + c.durationMs, 0) / replays.length) : 'none yet'}</dd></div>
+        <div><dt>Paid for</dt><dd>{live.length}<small> call{live.length === 1 ? '' : 's'}</small></dd></div>
+        <div><dt>Stopped</dt><dd>{stopped}<small> call{stopped === 1 ? '' : 's'}</small></dd></div>
+      </dl>
+      <Connect />
+    </div>
+  );
+}
+
+const Welcome = ({ mode }: { mode: string }) => (
+  <div className="overview first">
+    <Reels progress={0.3} at={0} />
+    <h2>Ready to record</h2>
+    <p className="lead">Point your app at Tapedeck, then use it as normal. It runs in {mode} mode.</p>
+    <Connect />
+  </div>
+);
+
+function Connect() {
+  const [copied, setCopied] = useState('');
+  const lines = [['ANTHROPIC_BASE_URL', `${location.origin}/anthropic`], ['OPENAI_BASE_URL', `${location.origin}/openai/v1`]] as const;
+  return (
+    <section className="connect">
+      <h3>Connect an app</h3>
+      {lines.map(([name, url]) => (
+        <div key={name}><code><b>{name}</b>={url}</code><button onClick={() => navigator.clipboard.writeText(`${name}=${url}`).then(() => setCopied(name))}>{copied === name ? 'Copied' : 'Copy'}</button></div>
+      ))}
+    </section>
+  );
+}

@@ -2,7 +2,7 @@
 
 Record your app's calls to AI models once, then replay them. Tests become free, fast and repeatable, and a spending limit keeps development costs in check.
 
-![Tapedeck comparing two calls: the changed prompt, and the answer with changed words marked](docs/compare.jpg)
+![Tapedeck playing back a recorded answer: two turning reels, a time counter and a mark for each piece of the stream](docs/playback.jpg)
 
 Tapedeck is a small proxy between your app and the provider. Your app keeps using the official Anthropic or OpenAI library and only its base address changes.
 
@@ -12,6 +12,8 @@ Tapedeck is a small proxy between your app and the provider. Your app keeps usin
 - **A failed test never replaces a good tape.** New recordings are only kept if the test passes.
 - **Tapes are readable JSON.** They can be reviewed and compared like code.
 - **The dashboard shows each call.** Read the conversation, play back the stream, and compare any two calls word by word.
+
+![Two calls compared: the changed prompt, and the answer with changed words marked](docs/compare.jpg)
 
 ## Try it for free
 
