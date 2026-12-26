@@ -5,6 +5,30 @@ import type { Json } from '../../client/src/tape.ts';
 import type { Recording } from './api.ts';
 import { count, money, ms } from './format.ts';
 
+/** Both streams on one clock, so a slower start or a longer pause is plain to see. */
+function Race({ calls }: { calls: Recording[] }) {
+  const ends = calls.map((c) => c.response.chunks.at(-1)?.atMs ?? 0);
+  const longest = Math.max(...ends, 1);
+  return (
+    <section className="race" aria-label="When each answer arrived">
+      {calls.map((c, i) => {
+        const first = c.response.chunks[0]?.atMs ?? 0;
+        return (
+          <div key={i}>
+            <p><strong>{c.title}</strong>first piece after {ms(first)}, finished after {ms(ends[i]!)}</p>
+            <svg viewBox="0 0 1000 56" preserveAspectRatio="none" aria-hidden="true">
+              <line className="axis" x1="0" x2="1000" y1="28" y2="28" />
+              <rect x="0" y="27" height="2" width={(first / longest) * 994} />
+              {c.response.chunks.map((k, n) => <line key={n} x1={3 + (k.atMs / longest) * 994} x2={3 + (k.atMs / longest) * 994} y1="8" y2="48" />)}
+            </svg>
+          </div>
+        );
+      })}
+      <footer><span>0 s</span><span>{ms(longest / 2)}</span><span>{ms(longest)}</span></footer>
+    </section>
+  );
+}
+
 export function Compare({ before, after, onClose }: { before: Recording; after: Recording; onClose(): void }) {
   const request = useMemo(() => diffJson(before.request.body, after.request.body), [before, after]);
   const words = useMemo(() => diffWords(answerText(before.response), answerText(after.response)), [before, after]);
@@ -12,6 +36,7 @@ export function Compare({ before, after, onClose }: { before: Recording; after: 
   return (
     <article>
       <header className="head"><h2>Compare</h2><button onClick={onClose}>Stop comparing</button></header>
+      <Race calls={[before, after]} />
       <div className="more">
         <table>
           <thead><tr><td /><th scope="col">{before.title}</th><th scope="col">{after.title}</th></tr></thead>
@@ -19,8 +44,6 @@ export function Compare({ before, after, onClose }: { before: Recording; after: 
             {row('Model', (r) => r.model || 'not given')}
             {row('Tokens out', (r) => (r.usage ? count(r.usage.output) : 'unknown'))}
             {row('Cost', (r) => (r.costUsd === null ? 'unknown' : money(r.costUsd)))}
-            {row('First piece', (r) => (r.response.chunks[0] ? ms(r.response.chunks[0].atMs) : 'none'))}
-            {row('Total time', (r) => ms(r.response.chunks.at(-1)?.atMs ?? 0))}
           </tbody>
         </table>
         <h3>What was asked</h3>

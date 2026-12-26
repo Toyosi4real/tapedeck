@@ -13,7 +13,7 @@ Tapedeck is a small proxy between your app and the provider. Your app keeps usin
 - **Tapes are readable JSON.** They can be reviewed and compared like code.
 - **The dashboard shows each call.** Read the conversation, play back the stream, and compare any two calls word by word.
 
-![Two calls compared: the changed prompt, and the answer with changed words marked](docs/compare.jpg)
+![Two calls compared: both streams on one clock, then what changed in the prompt](docs/compare.jpg)
 
 ## Try it for free
 

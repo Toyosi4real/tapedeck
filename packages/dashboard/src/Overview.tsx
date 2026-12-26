@@ -3,6 +3,10 @@ import type { Entry, ProxyState } from './api.ts';
 import { Reels } from './Deck.tsx';
 import { money, ms } from './format.ts';
 
+/** Columns on the display. Unused ones stay dark, as on a real machine. */
+const SLOTS = 40;
+const STEPS = 20;
+
 const kindOf = (c: Entry): string => (c.status === 'blocked' || c.status === 'failed' ? 'stopped' : c.source);
 
 export function Overview({ calls, state, onSelect }: { calls: Entry[]; state: ProxyState | null; onSelect(key: string): void }) {
@@ -14,7 +18,7 @@ export function Overview({ calls, state, onSelect }: { calls: Entry[]; state: Pr
   const saved = replays.reduce((n, c) => n + (c.costUsd ?? 0), 0);
   const time = live.length ? live.reduce((n, c) => n + c.durationMs, 0) / live.length : 0;
   const stopped = calls.filter((c) => c.status === 'blocked' || c.status === 'failed').length;
-  const shown = calls.slice(0, 72).reverse();
+  const shown = calls.slice(0, SLOTS).reverse();
   const most = Math.max(...shown.map((c) => c.costUsd ?? 0), 1e-9);
   const focus = near ?? shown.at(-1)!;
   return (
@@ -25,8 +29,9 @@ export function Overview({ calls, state, onSelect }: { calls: Entry[]; state: Pr
         <header><p>{focus.model || focus.path}<span>{focus.status === 'running' ? 'running now' : focus.error ? focus.status : `${focus.source === 'live' ? 'paid' : 'saved'} ${focus.costUsd === null ? 'an unknown amount' : money(focus.costUsd)} in ${ms(focus.durationMs)}`}</span></p>
           <ul><li className="live">Live, paid</li><li className="replay">Replayed, free</li>{stopped > 0 && <li className="stopped">Stopped</li>}</ul></header>
         <div className="bars" onMouseLeave={() => setNear(null)}>{shown.map((c) => (
-          <button key={c.id} className={`${kindOf(c)}${c.status === 'running' ? ' running' : ''}`} aria-label={`Call ${c.id}, ${c.model || c.path}, ${kindOf(c)}`} onMouseEnter={() => setNear(c)} onFocus={() => setNear(c)} onClick={() => onSelect(`call:${c.id}`)}><i style={{ height: `${Math.max(4, ((c.costUsd ?? 0) / most) * 100)}%` }} /></button>
-        ))}</div>
+          <button key={c.id} className={`${kindOf(c)}${c.status === 'running' ? ' running' : ''}`} aria-label={`Call ${c.id}, ${c.model || c.path}, ${kindOf(c)}`} onMouseEnter={() => setNear(c)} onFocus={() => setNear(c)} onClick={() => onSelect(`call:${c.id}`)}><i style={{ height: `${(Math.max(1, Math.round(((c.costUsd ?? 0) / most) * STEPS)) / STEPS) * 100}%` }} /></button>
+        ))}{Array.from({ length: SLOTS - shown.length }, (_, i) => <span key={i} />)}</div>
+        <footer><span>Oldest of the last {SLOTS}</span><span>Taller means a more expensive call</span></footer>
       </section>
       <dl className="figures">
         <div><dt>Average live call</dt><dd>{time ? ms(time) : 'none yet'}</dd></div>
