@@ -44,6 +44,8 @@ def provider():
 @pytest.fixture
 def project(pytester: pytest.Pytester, provider: Provider, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("TAPEDECK_BIN", BINARY)
+    # These tests rewrite one file several times a second, which Python's bytecode cache can miss.
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[1] / "src"))
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("TAPEDECK_MODE", raising=False)
