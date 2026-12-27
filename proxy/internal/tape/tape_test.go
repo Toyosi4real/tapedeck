@@ -71,7 +71,7 @@ func TestLibrary(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			if err := l.Append("suite/one", &Call{Key: "k", Response: Response{Chunks: []Chunk{}}}); err != nil {
+			if err := l.Append("suite/one", &Call{Key: "k", Response: Response{Status: 200, Chunks: []Chunk{}}}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -86,5 +86,19 @@ func TestLibrary(t *testing.T) {
 	}
 	if err := l.Append("bad", &Call{}); err == nil {
 		t.Fatal("a damaged tape was overwritten")
+	}
+	for _, text := range []string{`{"version":1,"calls":[null]}`, `{"version":1,"calls":[{"key":"k"}]}`} {
+		if err := os.WriteFile(filepath.Join(dir, "tapes", "bad.tape.json"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.Load("bad"); err == nil || !strings.Contains(err.Error(), "call 1 has no response status") {
+			t.Errorf("%s was accepted: %v", text, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tapes", "bad.tape.json"), []byte(`{"version":1,"calls":null}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := l.Load("bad"); err != nil || empty.Calls == nil {
+		t.Errorf("a tape without calls should read as empty: %v", err)
 	}
 }

@@ -167,6 +167,16 @@ func (l *Library) load(name string) (*Tape, error) {
 	if t.Version != Version {
 		return nil, fmt.Errorf("tape %s has version %d, but this Tapedeck reads version %d", name, t.Version, Version)
 	}
+	// A tape edited by hand can be valid JSON and still unplayable, which is better said here
+	// than found out in the middle of a replay.
+	for i, c := range t.Calls {
+		if c == nil || c.Response.Status < 100 || c.Response.Status > 999 {
+			return nil, fmt.Errorf("tape %s is damaged: call %d has no response status", name, i+1)
+		}
+	}
+	if t.Calls == nil {
+		t.Calls = []*Call{}
+	}
 	return &t, nil
 }
 
