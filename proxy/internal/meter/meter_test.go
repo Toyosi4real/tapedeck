@@ -2,6 +2,9 @@ package meter
 
 import (
 	"math"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -52,6 +55,36 @@ func TestPrices(t *testing.T) {
 	}
 	if _, err := p.WorstCase("claude-opus-5-6", []byte(`{}`)); err == nil {
 		t.Error("unlimited output passed the limit check")
+	}
+}
+
+func TestPriceFilesAddModelsAndAreChecked(t *testing.T) {
+	write := func(text string) string {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), "prices.json")
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	p, err := LoadPrices(write(`{"my-model": {"input": 1, "output": 2}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := p.Cost("my-model", &tape.Usage{Input: 1e6, Output: 1e6}); !ok || got != 3 {
+		t.Errorf("got %v, want 3", got)
+	}
+	if _, ok := p["claude-opus-5-6"]; !ok {
+		t.Error("the built-in prices were lost")
+	}
+	if _, err := LoadPrices(write(`{"my-model": {"input": 1, "output": -2}}`)); err == nil || !strings.Contains(err.Error(), `"my-model" cannot be negative`) {
+		t.Errorf("a negative price was accepted: %v", err)
+	}
+	if _, err := LoadPrices(write(`{`)); err == nil {
+		t.Error("a broken file was accepted")
+	}
+	if _, err := LoadPrices(filepath.Join(t.TempDir(), "none.json")); err == nil {
+		t.Error("a missing file was accepted")
 	}
 }
 

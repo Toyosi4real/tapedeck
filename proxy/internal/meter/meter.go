@@ -46,6 +46,14 @@ func LoadPrices(file string) (Prices, error) {
 	if err := json.Unmarshal(data, &p); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
+	// A negative price would lower the amount spent and let calls past the limit.
+	for model, price := range p {
+		for _, v := range []float64{price.Input, price.Output, price.CacheRead, price.CacheWrite5m, price.CacheWrite1h, price.LongTimes, float64(price.LongAbove)} {
+			if v < 0 {
+				return nil, fmt.Errorf("%s: the prices of %q cannot be negative", file, model)
+			}
+		}
+	}
 	return p, nil
 }
 
