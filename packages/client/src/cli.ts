@@ -14,14 +14,18 @@ const HELP = `Work with Tapedeck tapes.
   tapedeck-tools diff <old> <new>   compare two recordings of the same test
 `;
 
-const load = async (file: string): Promise<Tape> => parseTape(await readFile(file, 'utf8'), file);
+// Node's own message for a missing file names a system call, which does not help someone who mistyped a path.
+const existing = <T>(reading: Promise<T>, file: string): Promise<T> => reading.catch((error: NodeJS.ErrnoException) => {
+  throw error.code === 'ENOENT' ? new Error(`There is no file or folder called ${file}`) : error;
+});
+const load = async (file: string): Promise<Tape> => parseTape(await existing(readFile(file, 'utf8'), file), file);
 // A tape can contain anything, including codes that would control the terminal.
 const clean = (s: string): string => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 const print = (s = ''): void => { process.stdout.write(`${s}\n`); };
 const indent = (s: string): string => clean(s).split('\n').map((l) => `    ${l}`).join('\n');
 
 async function check(target: string): Promise<number> {
-  const files = (await stat(target)).isDirectory() ? (await Array.fromAsync(glob('**/*.tape.json', { cwd: target }))).sort().map((f) => path.join(target, f)) : [target];
+  const files = (await existing(stat(target), target)).isDirectory() ? (await Array.fromAsync(glob('**/*.tape.json', { cwd: target }))).sort().map((f) => path.join(target, f)) : [target];
   let found = 0;
   for (const file of files) {
     const problems = checkTape(await load(file));

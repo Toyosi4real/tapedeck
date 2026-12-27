@@ -74,8 +74,10 @@ test('command line: check, show and diff', async () => {
   const run = (...args: string[]) => new Promise<{ code: number; out: string }>((resolve) => {
     execFile(process.execPath, [path.join(import.meta.dirname, '../src/cli.ts'), ...args], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } }, (e, out, err) => resolve({ code: Number(e?.code ?? 0), out: out + err }));
   });
-  const [check, show, same, diff, missing, help] = await Promise.all([run('check', '.'), run('show', 'a.tape.json'), run('diff', 'a.tape.json', 'a.tape.json'), run('diff', 'a.tape.json', 'b.tape.json'), run('show', 'none'), run()]);
-  assert.deepEqual([check.code, show.code, same.code, diff.code, missing.code, help.code], [0, 0, 0, 1, 2, 2]);
+  const [check, show, same, diff, missing, noFolder, help] = await Promise.all([run('check', '.'), run('show', 'a.tape.json'), run('diff', 'a.tape.json', 'a.tape.json'), run('diff', 'a.tape.json', 'b.tape.json'), run('show', 'none'), run('check'), run()]);
+  assert.deepEqual([check.code, show.code, same.code, diff.code, missing.code, noFolder.code, help.code], [0, 0, 0, 1, 2, 2, 2]);
+  assert.equal(missing.out, 'There is no file or folder called none\n');
+  assert.equal(noFolder.out, 'There is no file or folder called tapes\n');
   assert.match(check.out, /2 tapes checked, 0 problems/);
   assert.match(show.out, /red car/);
   assert.ok(!show.out.includes('\u001b[31m'), 'terminal codes from a tape were printed');
