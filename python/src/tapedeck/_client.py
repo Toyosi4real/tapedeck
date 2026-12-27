@@ -86,7 +86,13 @@ class Tapedeck:
                 return json.load(response)
         except urllib.error.HTTPError as error:
             with error:
-                raise TapedeckError(json.load(error)["error"]["message"]) from None
+                try:
+                    message = json.load(error)["error"]["message"]
+                except (ValueError, KeyError, TypeError):
+                    message = f"Tapedeck answered with HTTP {error.code}"
+            raise TapedeckError(message) from None
+        except OSError as error:
+            raise TapedeckError(f"The Tapedeck proxy at {self.url} is not answering. It may have stopped. ({error})") from None
 
     def session(self, tape: str, mode: str | None = None) -> Session:
         return Session(self, tape, mode or default_mode())

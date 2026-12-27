@@ -100,6 +100,9 @@ test('the proxy ends with the program that started it, even after a crash', asyn
 test('a missing or broken proxy gives a useful error', async () => {
   await assert.rejects(Tapedeck.start({ binary: '/nowhere/tapedeck' }), /Could not find the Tapedeck proxy/);
   await assert.rejects(Tapedeck.start({ binary, upstreams: { 'Bad Name': 'x' } }), /--upstream needs name=url/);
+  const deck = await Tapedeck.start({ binary });
+  await deck.close();
+  await assert.rejects(deck.session('a', 'auto'), /is not answering\. It may have stopped/);
   // A limit worked out from a setting that is missing must not turn into no limit at all.
   await assert.rejects(Tapedeck.start({ binary, budgetUsd: Number(undefined) }), /--budget and --speed need ordinary numbers/);
 });

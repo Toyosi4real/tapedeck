@@ -73,8 +73,10 @@ export class Tapedeck {
   }
 
   async #post<T>(path: string, body: unknown): Promise<T> {
-    const response = await fetch(`${this.url}/_tapedeck/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const data = await response.json() as T & { error?: { message: string } };
+    // On its own, fetch only says "fetch failed".
+    const response = await fetch(`${this.url}/_tapedeck/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .catch((cause: unknown) => { throw new Error(`The Tapedeck proxy at ${this.url} is not answering. It may have stopped.`, { cause }); });
+    const data = await response.json().catch(() => ({})) as T & { error?: { message: string } };
     if (!response.ok) throw new Error(data.error?.message ?? `Tapedeck answered with HTTP ${response.status}`);
     return data;
   }

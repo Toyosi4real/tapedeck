@@ -145,6 +145,8 @@ def test_errors_are_clear(tmp_path):
             deck.session("../outside", "auto")
         with pytest.raises(TapedeckError, match="no provider called 'gemini'"):
             deck.session("a", "auto").url("gemini")
+    with pytest.raises(TapedeckError, match="is not answering. It may have stopped"):
+        deck.session("a", "auto")
     assert default_mode({"CI": "1"}) == "replay"
     with pytest.raises(TapedeckError, match="Use auto"):
         default_mode({"TAPEDECK_MODE": "reply"})
