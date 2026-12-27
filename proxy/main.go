@@ -86,6 +86,9 @@ func run() error {
 		return err
 	}
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return fmt.Errorf("port %d is already in use, perhaps by another Tapedeck. Choose another with --port, or 0 for any free one", *port)
+	}
 	if err != nil {
 		return err
 	}
