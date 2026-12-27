@@ -80,6 +80,9 @@ func TestPriceFilesAddModelsAndAreChecked(t *testing.T) {
 	if _, err := LoadPrices(write(`{"my-model": {"input": 1, "output": -2}}`)); err == nil || !strings.Contains(err.Error(), `"my-model" cannot be negative`) {
 		t.Errorf("a negative price was accepted: %v", err)
 	}
+	if _, err := LoadPrices(write(`{"my-model": {"input": 1, "output": 2, "longAbove": 1000}}`)); err == nil || !strings.Contains(err.Error(), "needs longTimes") {
+		t.Errorf("long prompts were made free: %v", err)
+	}
 	if _, err := LoadPrices(write(`{`)); err == nil {
 		t.Error("a broken file was accepted")
 	}

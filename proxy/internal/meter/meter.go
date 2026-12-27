@@ -53,6 +53,10 @@ func LoadPrices(file string) (Prices, error) {
 				return nil, fmt.Errorf("%s: the prices of %q cannot be negative", file, model)
 			}
 		}
+		// Without it, every prompt above the mark would be multiplied by zero and cost nothing.
+		if price.LongAbove > 0 && price.LongTimes == 0 {
+			return nil, fmt.Errorf("%s: %q sets longAbove, so it needs longTimes too", file, model)
+		}
 	}
 	return p, nil
 }
