@@ -50,6 +50,9 @@ func run() error {
 	flag.Var(&upstream, "upstream", "provider as name=url (repeatable)")
 	flag.Parse()
 
+	if flag.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q: options start with --, such as --mode replay", flag.Arg(0))
+	}
 	mode, err := server.ParseMode(*modeName)
 	if err != nil {
 		return err
