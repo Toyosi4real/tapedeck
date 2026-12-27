@@ -79,6 +79,10 @@ test('command line: check, show and diff', async () => {
     execFile(process.execPath, [path.join(import.meta.dirname, '../src/cli.ts'), ...args], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } }, (e, out, err) => resolve({ code: Number(e?.code ?? 0), out: out + err }));
   });
   const [check, show, same, diff, missing, noFolder, help] = await Promise.all([run('check', '.'), run('show', 'a.tape.json'), run('diff', 'a.tape.json', 'a.tape.json'), run('diff', 'a.tape.json', 'b.tape.json'), run('show', 'none'), run('check'), run()]);
+  const [asked, mistyped] = await Promise.all([run('--help'), run('check', '--strict')]);
+  assert.deepEqual([asked.code, mistyped.code], [0, 2]);
+  assert.match(asked.out, /tapedeck-tools show <tape>/);
+  assert.match(mistyped.out, /^Unknown option '--strict'[^\n]*\n$/);
   assert.deepEqual([check.code, show.code, same.code, diff.code, missing.code, noFolder.code, help.code], [0, 0, 0, 1, 2, 2, 2]);
   assert.equal(missing.out, 'There is no file or folder called none\n');
   assert.equal(noFolder.out, 'There is no file or folder called tapes\n');

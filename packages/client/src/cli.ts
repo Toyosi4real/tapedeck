@@ -67,8 +67,9 @@ async function diff(oldFile: string, newFile: string): Promise<number> {
   return changed ? 1 : 0;
 }
 
-const { positionals: [command, ...rest], values } = parseArgs({ allowPositionals: true, options: { help: { type: 'boolean', short: 'h' } } });
 try {
+  // Inside the try, so an option that does not exist is answered in a line and not with a stack trace.
+  const { positionals: [command, ...rest], values } = parseArgs({ allowPositionals: true, options: { help: { type: 'boolean', short: 'h' } } });
   if (command === 'check' && rest.length <= 1) process.exitCode = await check(rest[0] ?? 'tapes');
   else if (command === 'show' && rest.length === 1) process.exitCode = await show(rest[0]!);
   else if (command === 'diff' && rest.length === 2) process.exitCode = await diff(rest[0]!, rest[1]!);
