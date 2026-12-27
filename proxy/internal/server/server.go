@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,7 +72,17 @@ func New(c Config) (*Server, error) {
 	s.mux.HandleFunc("POST /_tapedeck/sessions", s.open)
 	s.mux.HandleFunc("POST /_tapedeck/sessions/{id}/finish", s.finish)
 	s.mux.HandleFunc("/s/{session}/{provider}/{path...}", s.proxySession)
-	s.mux.Handle("/", http.FileServerFS(c.UI))
+	files := http.FileServerFS(c.UI)
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Only the dashboard is read from here. Anything else is an app whose base address names a
+		// provider this proxy was not given, and "404 page not found" would not tell it so.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			name, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+			refuse(w, http.StatusNotFound, "unknown_provider", fmt.Sprintf("Tapedeck has no provider called %q. It knows %s. Add others with --upstream", name, strings.Join(s.providers(), ", ")))
+			return
+		}
+		files.ServeHTTP(w, r)
+	})
 	for name := range c.Upstreams {
 		s.mux.HandleFunc("/"+name+"/{path...}", func(w http.ResponseWriter, r *http.Request) {
 			s.proxy(w, r, s.fallback, name)
@@ -352,12 +364,13 @@ func reply(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// providers lists the names in a fixed order, so messages and the dashboard do not change between calls.
+func (s *Server) providers() []string {
+	return slices.Sorted(maps.Keys(s.Upstreams))
+}
+
 func (s *Server) state(w http.ResponseWriter, _ *http.Request) {
-	names := make([]string, 0, len(s.Upstreams))
-	for name := range s.Upstreams {
-		names = append(names, name)
-	}
-	reply(w, 200, map[string]any{"mode": s.Mode, "tape": s.Tape, "budget": s.Budget.Totals(), "providers": names})
+	reply(w, 200, map[string]any{"mode": s.Mode, "tape": s.Tape, "budget": s.Budget.Totals(), "providers": s.providers()})
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {

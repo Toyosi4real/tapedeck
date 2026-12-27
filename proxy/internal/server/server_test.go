@@ -240,6 +240,27 @@ func TestUnknownCostCountsAsTheWorstCase(t *testing.T) {
 	}
 }
 
+func TestUnknownProvidersAreNamed(t *testing.T) {
+	r := setup(t, counter(), nil)
+	status, body := r.post("/gemini/v1/models/x:generate", `{}`)
+	if status != 404 || !strings.Contains(body, `no provider called \"gemini\". It knows anthropic.`) || r.hits.Load() != 0 {
+		t.Fatalf("%d %s", status, body)
+	}
+	path, _ := r.session("a", Auto)
+	status, body = r.post(strings.Replace(path, "/anthropic/", "/gemini/", 1), `{}`)
+	if status != 404 || !strings.Contains(body, "tapedeck_unknown_provider") {
+		t.Fatalf("%d %s", status, body)
+	}
+	resp, err := http.Get(r.url + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if page, _ := io.ReadAll(resp.Body); string(page) != "UI" {
+		t.Fatalf("the dashboard is gone: %s", page)
+	}
+}
+
 func TestOtherWebsitesAreTurnedAway(t *testing.T) {
 	r := setup(t, counter(), nil)
 	try := func(host, origin string) int {
