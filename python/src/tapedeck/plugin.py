@@ -38,9 +38,18 @@ def pytest_runtest_makereport(item: pytest.Item, call: "pytest.CallInfo[None]") 
 def tapedeck(pytestconfig: pytest.Config) -> Iterator[Tapedeck]:
     """The proxy, shared by the whole test run."""
     folder = Path(pytestconfig.rootpath, pytestconfig.getini("tapedeck_tapes"))
-    upstreams = dict(line.split("=", 1) for line in pytestconfig.getini("tapedeck_upstreams"))
+    upstreams = {}
+    for line in pytestconfig.getini("tapedeck_upstreams"):
+        name, found, url = line.partition("=")
+        if not found:
+            raise pytest.UsageError(f"tapedeck_upstreams needs name=url on each line, not {line!r}")
+        upstreams[name.strip()] = url.strip()
     budget = pytestconfig.getini("tapedeck_budget")
-    with Tapedeck(str(folder), ignore=pytestconfig.getini("tapedeck_ignore"), upstreams=upstreams, budget_usd=float(budget) if budget else None) as deck:
+    try:
+        budget_usd = float(budget) if budget else None
+    except ValueError:
+        raise pytest.UsageError(f"tapedeck_budget needs a number of dollars, not {budget!r}") from None
+    with Tapedeck(str(folder), ignore=pytestconfig.getini("tapedeck_ignore"), upstreams=upstreams, budget_usd=budget_usd) as deck:
         yield deck
 
 

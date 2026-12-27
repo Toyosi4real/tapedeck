@@ -109,6 +109,21 @@ def test_tests_can_share_a_named_tape(project, provider):
 
 
 @pytest.mark.parametrize(
+    "setting, message",
+    [
+        ("tapedeck_upstreams = anthropic", "tapedeck_upstreams needs name=url on each line, not 'anthropic'"),
+        ("tapedeck_budget = five", "tapedeck_budget needs a number of dollars, not 'five'"),
+    ],
+)
+def test_settings_with_mistakes_are_explained(project, provider, pytester, setting, message):
+    pytester.makeini(f"[pytest]\n{setting}\n")
+    result = project("def test_a(tape): pass")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines([f"*{message}*"])
+    assert provider.calls == 0
+
+
+@pytest.mark.parametrize(
     "nodeid, name",
     [
         ("tests/test_chat.py::TestA::test_b", "tests/test_chat/TestA/test_b"),
