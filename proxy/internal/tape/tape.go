@@ -132,10 +132,16 @@ type Library struct {
 
 func NewLibrary(dir string) *Library { return &Library{dir: dir} }
 
+// Longer names would not fit in a file name on most systems once a folder is added.
+const maxName = 200
+
 var ErrName = errors.New("a tape name may only use letters, digits, '.', '_', '-' and '/', and no part may start with '.'")
 
 func (l *Library) file(name string) (string, error) {
-	if len(name) > 200 || !nameRule.MatchString(name) {
+	if len(name) > maxName {
+		return "", fmt.Errorf("a tape name may have up to %d characters, and this one has %d", maxName, len(name))
+	}
+	if !nameRule.MatchString(name) {
 		return "", ErrName
 	}
 	return filepath.Join(l.dir, filepath.FromSlash(name)+".tape.json"), nil

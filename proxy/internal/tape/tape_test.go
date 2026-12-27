@@ -68,6 +68,9 @@ func TestLibrary(t *testing.T) {
 			t.Errorf("name %q was accepted", bad)
 		}
 	}
+	if _, err := l.Load(strings.Repeat("a", 201)); err == nil || !strings.Contains(err.Error(), "up to 200 characters, and this one has 201") {
+		t.Errorf("a name that is too long was not explained: %v", err)
+	}
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
