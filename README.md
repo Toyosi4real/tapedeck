@@ -71,6 +71,23 @@ def test_answers_politely(tape):
     ...
 ```
 
+The tape is named after the test, so `tests/test_chat.py::test_answers_politely` uses `tests/test_chat/test_answers_politely`. To choose the tape yourself, or to share one between tests, mark the test:
+
+```python
+@pytest.mark.tape("shared/greeting", mode="replay")
+def test_greets(tape):
+    ...
+```
+
+Settings go in the `[pytest]` section of `pytest.ini`, and `--tapedeck-mode` sets the mode for one run:
+
+| Setting | What it does |
+|---|---|
+| `tapedeck_tapes` | folder that holds the tapes, `tapes` unless you set it |
+| `tapedeck_ignore` | body fields to ignore when matching, one on each line |
+| `tapedeck_upstreams` | extra providers, one `name=url` on each line |
+| `tapedeck_budget` | most to spend in dollars before calls are refused |
+
 **Before you commit tapes**
 
 ```sh
