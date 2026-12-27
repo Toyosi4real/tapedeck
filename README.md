@@ -42,6 +42,28 @@ export OPENAI_BASE_URL=http://localhost:4141/openai/v1
 | `record` | calls the provider every time and replaces the tape |
 | `pass` | forwards calls without using tapes |
 
+| Option | What it does |
+|---|---|
+| `--mode` | one of the modes above, `auto` unless you set it |
+| `--tapes` | folder that holds the tapes, `tapes` unless you set it |
+| `--tape` | tape for apps that do not open a session, `default` unless you set it |
+| `--port` | port to listen on, `4141` unless you set it, or `0` for any free one |
+| `--budget` | most to spend in dollars before calls are refused |
+| `--speed` | replay speed: `1` is as recorded, and `0`, the default, does not wait |
+| `--ignore` | body field to leave out when matching, and it can be given more than once |
+| `--upstream` | another provider as `name=url`, reached at `/name`, and it can be given more than once |
+| `--prices` | JSON file with the prices of more models |
+
+A prices file gives dollars for each million tokens. Only `input` and `output` are needed:
+
+```json
+{
+  "my-model": { "input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite5m": 3.75, "cacheWrite1h": 6 }
+}
+```
+
+If long prompts cost more, add `"longAbove": 200000, "longTimes": 2` to charge twice as much for prompts above 200,000 tokens.
+
 ## Use it in tests
 
 Set `TAPEDECK_BIN` to the path of `bin/tapedeck`. Tests use `auto` mode, or `replay` when `CI` is set. `TAPEDECK_MODE` overrides both.
