@@ -53,6 +53,7 @@ test('finds secrets even when they were streamed in pieces', () => {
     call({ request: { method: 'POST', path: '/', body: { content: 'write to jo@company.com, not a@example.com' } } }),
     call({ request: { method: 'POST', path: '/', body: { content: 'a@example.com' } } }),
     call({ response: { status: 400, chunks: [] } }),
+    call({ request: { method: 'POST', path: '/', body: { content: 'open the task-management-system-design doc' } } }),
   ] };
   assert.deepEqual(checkTape(tape).map((p) => [p.call, p.text.split(':')[0]]), [[1, 'looks like it contains a secret'], [2, 'contains an email address'], [4, 'recorded an error (HTTP 400)']]);
 });

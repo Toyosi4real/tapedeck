@@ -28,6 +28,23 @@ func TestKeyIgnoresOrderSpacingAndSecrets(t *testing.T) {
 	}
 }
 
+func TestRedactLeavesOrdinaryWordsAlone(t *testing.T) {
+	for _, text := range []string{"open the task-management-system-design doc", "see risk-assessment-framework-2026", "a short sk-key"} {
+		if got := string(Redact([]byte(text))); got != text {
+			t.Errorf("%q became %q", text, got)
+		}
+	}
+	for text, want := range map[string]string{
+		`{"api_key":"` + secret + `"}`: `{"api_key":"[redacted]"}`,
+		"key=" + secret + " and more":  "key=[redacted] and more",
+		secret:                         "[redacted]",
+	} {
+		if got := string(Redact([]byte(text))); got != want {
+			t.Errorf("%q became %q", text, got)
+		}
+	}
+}
+
 func TestClosestExplainsTheDifference(t *testing.T) {
 	m := Matcher{}
 	old, _ := m.Prepare("POST", "/v1", "", []byte(`{"model":"a","messages":[{"content":"one"}],"max_tokens":5}`))

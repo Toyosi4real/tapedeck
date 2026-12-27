@@ -98,8 +98,9 @@ func remove(v any, path []string) {
 	}
 }
 
+// A key starts a word. Without that rule "a task-management-system" would lose everything after "ta".
 var secrets = regexp.MustCompile(strings.Join([]string{
-	`sk-[A-Za-z0-9_-]{16,}`, `gh[pousr]_[A-Za-z0-9]{30,}`, `github_pat_[A-Za-z0-9_]{30,}`, `AKIA[0-9A-Z]{16}`,
+	`\bsk-[A-Za-z0-9_-]{16,}`, `gh[pousr]_[A-Za-z0-9]{30,}`, `github_pat_[A-Za-z0-9_]{30,}`, `AKIA[0-9A-Z]{16}`,
 	`AIza[A-Za-z0-9_-]{30,}`, `xox[abprs]-[A-Za-z0-9-]{10,}`, `Bearer [A-Za-z0-9._~+/-]{20,}=*`,
 }, "|"))
 
