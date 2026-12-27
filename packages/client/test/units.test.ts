@@ -61,6 +61,10 @@ test('refuses files that are not tapes, and unknown modes', () => {
   assert.throws(() => parseTape('{'), /not valid JSON/);
   assert.throws(() => parseTape('{"a":1}'), /not a Tapedeck tape/);
   assert.throws(() => parseTape('{"version":9,"calls":[]}'), /version 9/);
+  for (const damaged of [null, { key: 'k' }, { request: {}, response: { status: 200 } }]) {
+    assert.throws(() => parseTape(JSON.stringify({ version: 1, calls: [call(), damaged] }), 'a.tape.json'), /a\.tape\.json is damaged: call 2 has no complete request and response/);
+  }
+  assert.equal(parseTape(JSON.stringify({ version: 1, calls: [call()] })).calls.length, 1);
   assert.equal(defaultMode({ CI: 'true' }), 'replay');
   assert.equal(defaultMode({}), 'auto');
   assert.throws(() => defaultMode({ TAPEDECK_MODE: 'reply' }), /Use auto/);

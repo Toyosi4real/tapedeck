@@ -23,6 +23,13 @@ export function parseTape(text: string, name = 'tape'): Tape {
   const tape = value as Partial<Tape> | null;
   if (typeof tape !== 'object' || tape === null || !Array.isArray(tape.calls)) throw new Error(`${name} is not a Tapedeck tape`);
   if (tape.version !== 1) throw new Error(`${name} has version ${String(tape.version)}, but this tool reads version 1`);
+  // Everything that reads a tape relies on these, so a tape edited by hand fails here with its name.
+  for (const [i, call] of (tape.calls as unknown[]).entries()) {
+    const c = call as Partial<Call> | null;
+    if (!isObject(c) || !isObject(c.request) || !isObject(c.response) || typeof c.response.status !== 'number' || !Array.isArray(c.response.chunks)) {
+      throw new Error(`${name} is damaged: call ${i + 1} has no complete request and response`);
+    }
+  }
   return tape as Tape;
 }
 
