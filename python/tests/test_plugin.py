@@ -124,6 +124,22 @@ def test_settings_with_mistakes_are_explained(project, provider, pytester, setti
 
 
 @pytest.mark.parametrize(
+    "marker, message",
+    [
+        ("tape('a', mod='replay')", "the tape marker takes one name and mode=*, not mod"),
+        ("tape('a', 'replay')", "the tape marker takes one name and mode=*, not 2 names"),
+        ("tape('a', mode='reply')", "the tape marker has mode='reply'. Use auto, replay, record or pass."),
+        ("tape(mode)", "the tape marker needs the name of a tape, not *"),
+    ],
+)
+def test_marker_mistakes_are_explained(project, provider, marker, message):
+    result = project(f"import pytest\nmode = object()\n@pytest.mark.{marker}\ndef test_a(ask): ask()")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines([f"*{message}*"])
+    assert provider.calls == 0
+
+
+@pytest.mark.parametrize(
     "nodeid, name",
     [
         ("tests/test_chat.py::TestA::test_b", "tests/test_chat/TestA/test_b"),

@@ -59,12 +59,28 @@ def _tape_name(nodeid: str) -> str:
     return "/".join(re.sub(r"[^A-Za-z0-9_-]+", "-", part).strip("-") or "_" for part in parts)
 
 
+def _read_marker(marker: pytest.Mark) -> "tuple[str | None, str | None]":
+    """The name and mode a test asked for. A mistyped `mode=` would otherwise be ignored without a word."""
+    extra = sorted(set(marker.kwargs) - {"mode"})
+    if len(marker.args) > 1 or extra:
+        found = ", ".join(extra) or f"{len(marker.args)} names"
+        raise pytest.UsageError(f"the tape marker takes one name and mode=, as in tape('shared/greeting', mode='replay'), not {found}")
+    name = marker.args[0] if marker.args else None
+    mode = marker.kwargs.get("mode")
+    if name is not None and not isinstance(name, str):
+        raise pytest.UsageError(f"the tape marker needs the name of a tape, not {name!r}")
+    if mode is not None and mode not in MODES:
+        raise pytest.UsageError(f"the tape marker has mode={mode!r}. Use auto, replay, record or pass.")
+    return name, mode
+
+
 @pytest.fixture
 def tape(request: pytest.FixtureRequest, tapedeck: Tapedeck) -> Iterator[Session]:
     """A tape for this test. A new recording is only kept if the test passes."""
     marker = request.node.get_closest_marker("tape")
-    name = (marker.args[0] if marker and marker.args else None) or _tape_name(request.node.nodeid)
-    mode = request.config.getoption("--tapedeck-mode") or (marker.kwargs.get("mode") if marker else None) or default_mode()
+    marked_name, marked_mode = _read_marker(marker) if marker else (None, None)
+    name = marked_name or _tape_name(request.node.nodeid)
+    mode = request.config.getoption("--tapedeck-mode") or marked_mode or default_mode()
     session = tapedeck.session(name, mode)
     yield session
     session.finish(not request.node.stash.get(_failed, False))
