@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -59,6 +60,10 @@ func run() error {
 	}
 	if *limit < 0 || *speed < 0 {
 		return errors.New("--budget and --speed cannot be negative")
+	}
+	// NaN compares false with everything, so it would pass as "no limit" without a word.
+	if math.IsNaN(*limit) || math.IsInf(*limit, 0) || math.IsNaN(*speed) || math.IsInf(*speed, 0) {
+		return errors.New("--budget and --speed need ordinary numbers, not NaN or Inf")
 	}
 	upstreams := map[string]*url.URL{}
 	for _, u := range append([]string{"anthropic=https://api.anthropic.com", "openai=https://api.openai.com"}, upstream...) {
