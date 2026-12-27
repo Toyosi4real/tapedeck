@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { money } from '../src/money.ts';
 import { checkTape, defaultMode, diffJson, diffWords, parseTape, readRequest, readResponse, type Call, type Tape } from '../src/index.ts';
 
 const call = (over: Partial<Call> = {}): Call => ({ key: 'k', at: '2026-01-01T00:00:00Z', provider: 'anthropic', request: { method: 'POST', path: '/v1/messages', body: {} }, response: { status: 200, contentType: 'application/json', chunks: [] }, ...over });
@@ -46,6 +47,10 @@ test('compares JSON and text', () => {
   }
 });
 
+test('writes costs so that small ones stay readable', () => {
+  assert.deepEqual([0, 0.00000042, 0.000012, 0.0042, 0.996, 1.5, 12.5].map(money), ['$0', '$0.00000042', '$0.000012', '$0.0042', '$1.00', '$1.50', '$12.50']);
+});
+
 test('finds secrets even when they were streamed in pieces', () => {
   const delta = (text: string) => ({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } });
   const tape: Tape = { version: 1, calls: [
@@ -73,7 +78,7 @@ test('refuses files that are not tapes, and unknown modes', () => {
 
 test('command line: check, show and diff', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tapedeck-cli-'));
-  const answer = (text: string) => call({ model: 'm\u001b[31m', request: { method: 'POST', path: '/v1/messages', body: { messages: [{ role: 'user', content: 'Q' }] } }, response: { status: 200, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ content: [{ type: 'text', text }] }) }] } });
+  const answer = (text: string) => call({ costUsd: 0.00000042, model: 'm\u001b[31m', request: { method: 'POST', path: '/v1/messages', body: { messages: [{ role: 'user', content: 'Q' }] } }, response: { status: 200, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ content: [{ type: 'text', text }] }) }] } });
   await fs.writeFile(path.join(dir, 'a.tape.json'), JSON.stringify({ version: 1, calls: [answer('red car')] }));
   await fs.writeFile(path.join(dir, 'b.tape.json'), JSON.stringify({ version: 1, calls: [answer('blue car')] }));
   const run = (...args: string[]) => new Promise<{ code: number; out: string }>((resolve) => {
@@ -89,6 +94,7 @@ test('command line: check, show and diff', async () => {
   assert.equal(noFolder.out, 'There is no file or folder called tapes\n');
   assert.match(check.out, /2 tapes checked, 0 problems/);
   assert.match(show.out, /red car/);
+  assert.match(show.out, / {2}\$0\.00000042$/m, 'a tiny cost was rounded away');
   assert.ok(!show.out.includes('\u001b[31m'), 'terminal codes from a tape were printed');
   assert.match(diff.out, /\[-red-\]\{\+blue\+\} car/);
   await fs.rm(dir, { recursive: true });

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseArgs, styleText } from 'node:util';
 import { checkTape } from './check.ts';
 import { diffJson, diffWords } from './diff.ts';
+import { money } from './money.ts';
 import { parseTape, type Tape } from './tape.ts';
 import { answerText, readRequest, readResponse } from './transcript.ts';
 
@@ -40,7 +41,7 @@ async function show(file: string): Promise<number> {
   for (const [i, call] of (await load(file)).calls.entries()) {
     const { system, turns } = readRequest(call.request);
     const answer = readResponse(call.response);
-    print(styleText('bold', `Call ${i + 1}  ${clean(call.model ?? call.request.path)}`) + (call.costUsd === undefined ? '' : `  $${call.costUsd.toFixed(5)}`));
+    print(styleText('bold', `Call ${i + 1}  ${clean(call.model ?? call.request.path)}`) + (call.costUsd === undefined ? '' : `  ${money(call.costUsd)}`));
     if (system) print(`  system\n${indent(system)}`);
     for (const turn of [...turns, answer.turn]) for (const p of turn.parts) print(`  ${clean(turn.role)}${p.kind === 'text' ? '' : ` (${p.kind.replace('_', ' ')}${p.name ? ` ${clean(p.name)}` : ''})`}\n${indent(p.text)}`);
     if (answer.error) print(styleText('red', `  error\n${indent(answer.error)}`));
