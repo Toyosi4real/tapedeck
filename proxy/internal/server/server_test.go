@@ -240,6 +240,39 @@ func TestUnknownCostCountsAsTheWorstCase(t *testing.T) {
 	}
 }
 
+func TestPassModeNeverUsesTapes(t *testing.T) {
+	r := setup(t, counter(), func(c *Config) { c.Mode = Pass })
+	for _, want := range []string{"answer 1", "answer 2"} {
+		if _, got := r.post("/anthropic/v1/messages", `{}`); got != want {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+	}
+	if list, err := r.srv.Library.List(); err != nil || len(list) != 0 {
+		t.Fatalf("pass mode wrote a tape: %+v %v", list, err)
+	}
+}
+
+func TestCallsThatCostNothingPassTheLimit(t *testing.T) {
+	r := setup(t, counter(), func(c *Config) { c.Budget = meter.NewBudget(0.000001) })
+	if status, body := r.post("/anthropic/v1/messages/count_tokens", `{"model":"mystery"}`); status != 200 {
+		t.Fatalf("counting tokens was refused: %d %s", status, body)
+	}
+	resp, err := http.Get(r.url + "/anthropic/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("a GET was refused: %d", resp.StatusCode)
+	}
+	if status, body := r.post("/anthropic/v1/messages", `{"model":"mystery","max_tokens":1}`); status != 402 || !strings.Contains(body, `the price of \"mystery\" is not known`) {
+		t.Fatalf("%d %s", status, body)
+	}
+	if totals := r.srv.Budget.Totals(); totals.SpentUSD != 0 || totals.ReservedUSD != 0 || r.hits.Load() != 2 {
+		t.Fatalf("%+v, %d calls", totals, r.hits.Load())
+	}
+}
+
 func TestUnknownProvidersAreNamed(t *testing.T) {
 	r := setup(t, counter(), nil)
 	status, body := r.post("/gemini/v1/models/x:generate", `{}`)
