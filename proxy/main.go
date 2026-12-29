@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Toyosi4real/tapedeck/proxy/internal/fault"
 	"github.com/Toyosi4real/tapedeck/proxy/internal/meter"
 	"github.com/Toyosi4real/tapedeck/proxy/internal/server"
 	"github.com/Toyosi4real/tapedeck/proxy/internal/tape"
@@ -45,6 +46,8 @@ func run() error {
 	limit := flag.Float64("budget", 0, "most to spend in dollars before calls are refused (0 means no limit)")
 	speed := flag.Float64("speed", 0, "replay speed: 1 is as recorded, 0 is without waiting")
 	prices := flag.String("prices", "", "JSON file with more model prices")
+	faults := flag.String("faults", "", "make replayed calls fail as providers do: "+strings.Join(fault.Scenarios, ", "))
+	seed := flag.Int64("seed", -1, "number that decides the faults, so a run can be repeated exactly")
 	child := flag.Bool("child", false, "print the address as JSON, and stop when standard input closes")
 	var ignore, upstream list
 	flag.Var(&ignore, "ignore", "body field to ignore when matching, such as metadata.user_id (repeatable)")
@@ -78,9 +81,23 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if *seed < -1 || (*seed >= 0 && *faults == "") {
+		return errors.New("--seed needs a number from 0 up, together with --faults")
+	}
+	var chosen *int64
+	if *seed >= 0 {
+		chosen = seed
+	}
+	plan, err := fault.Named(*faults, chosen)
+	if err != nil {
+		return err
+	}
+	if plan != nil && (mode == server.Record || mode == server.Pass) {
+		return fmt.Errorf("--faults only changes calls that are replayed, and %s mode replays none. Use auto or replay", mode)
+	}
 	srv, err := server.New(server.Config{
 		Library: tape.NewLibrary(*dir), Matcher: tape.Matcher{Ignore: ignore}, Prices: priceList, Budget: meter.NewBudget(*limit),
-		Upstreams: upstreams, Mode: mode, Tape: *name, Speed: *speed, UI: ui.Files(),
+		Upstreams: upstreams, Mode: mode, Tape: *name, Speed: *speed, Faults: plan, UI: ui.Files(),
 	})
 	if err != nil {
 		return err
@@ -103,6 +120,9 @@ func run() error {
 		}()
 	} else {
 		fmt.Printf("Tapedeck is running at %s (%s mode, tapes in %s)\n\n  ANTHROPIC_BASE_URL=%s/anthropic\n  OPENAI_BASE_URL=%s/openai/v1\n\n", address, mode, *dir, address, address)
+		if plan != nil {
+			fmt.Printf("Replayed calls get faults: %s, seed %d. Nothing is sent to a provider for them.\n\n", plan.Scenario, plan.Seed)
+		}
 	}
 	h := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 	done := make(chan error, 1)

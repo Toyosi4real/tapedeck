@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/Toyosi4real/tapedeck/proxy/internal/fault"
 	"github.com/Toyosi4real/tapedeck/proxy/internal/tape"
 )
 
@@ -35,6 +36,8 @@ type session struct {
 	id   string
 	tape string
 	mode Mode
+	// faults is nil unless the session rehearses failures.
+	faults *rehearsal
 
 	mu    sync.Mutex
 	calls []*tape.Call   // what is on the tape, or in record mode what is new
@@ -42,7 +45,7 @@ type session struct {
 	used  map[*tape.Call]bool
 }
 
-func newSession(name string, mode Mode, lib *tape.Library) (*session, error) {
+func newSession(name string, mode Mode, lib *tape.Library, plan *fault.Plan) (*session, error) {
 	t, err := lib.Load(name)
 	if err != nil {
 		return nil, err
@@ -51,11 +54,13 @@ func newSession(name string, mode Mode, lib *tape.Library) (*session, error) {
 	if mode == Record {
 		s.calls = nil
 	}
+	s.faults = newRehearsal(plan, s.id, name)
 	return s, nil
 }
 
 // find returns the next recording for a request. After the last one it keeps returning the last.
-func (s *session) find(key string, m tape.Matcher) *tape.Call {
+// With take false it only looks, and the same recording is returned again next time.
+func (s *session) find(key string, m tape.Matcher, take bool) *tape.Call {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var last *tape.Call
@@ -70,7 +75,7 @@ func (s *session) find(key string, m tape.Matcher) *tape.Call {
 		}
 		n++
 	}
-	if last != nil {
+	if last != nil && take {
 		s.place[key]++
 		s.used[last] = true
 	}
@@ -98,6 +103,8 @@ func (s *session) keep(c *tape.Call, lib *tape.Library) error {
 type summary struct {
 	Calls  int `json:"calls"`
 	Unused int `json:"unused"`
+	// Faults is how the app coped, when the session had faults.
+	Faults *Resilience `json:"faults,omitempty"`
 }
 
 // finish saves a new recording, unless the test it belongs to failed.

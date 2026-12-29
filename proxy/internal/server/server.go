@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Toyosi4real/tapedeck/proxy/internal/fault"
 	"github.com/Toyosi4real/tapedeck/proxy/internal/meter"
 	"github.com/Toyosi4real/tapedeck/proxy/internal/tape"
 )
@@ -37,7 +38,9 @@ type Config struct {
 	Tape string
 	// Speed is how fast streams are replayed: 1 is as recorded, 0 is without waiting.
 	Speed float64
-	UI    fs.FS
+	// Faults makes replayed calls misbehave for apps that do not open a session.
+	Faults *fault.Plan
+	UI     fs.FS
 }
 
 type Server struct {
@@ -47,15 +50,20 @@ type Server struct {
 	fallback *session
 	mu       sync.Mutex
 	sessions map[string]*session
-	mux      *http.ServeMux
+	// rehearsals are the runs that had faults, oldest first, kept after their sessions end.
+	rehearsals []*rehearsal
+	mux        *http.ServeMux
 }
 
+const keepRehearsals = 100
+
 func New(c Config) (*Server, error) {
-	fallback, err := newSession(c.Tape, c.Mode, c.Library)
+	fallback, err := newSession(c.Tape, c.Mode, c.Library, c.Faults)
 	if err != nil {
 		return nil, err
 	}
 	s := &Server{Config: c, feed: newFeed(), fallback: fallback, sessions: map[string]*session{}, mux: http.NewServeMux()}
+	s.follow(fallback)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
 	transport.MaxIdleConnsPerHost = 64
@@ -71,6 +79,8 @@ func New(c Config) (*Server, error) {
 	s.mux.HandleFunc("GET /_tapedeck/tapes/{name...}", s.tape)
 	s.mux.HandleFunc("POST /_tapedeck/sessions", s.open)
 	s.mux.HandleFunc("POST /_tapedeck/sessions/{id}/finish", s.finish)
+	s.mux.HandleFunc("GET /_tapedeck/sessions/{id}/faults", s.faults)
+	s.mux.HandleFunc("GET /_tapedeck/rehearsals", s.listRehearsals)
 	s.mux.HandleFunc("/s/{session}/{provider}/{path...}", s.proxySession)
 	files := http.FileServerFS(c.UI)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -145,10 +155,20 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, ses *session, pro
 	d := &detail{Request: req, Entry: Entry{At: started, Tape: ses.tape, Provider: provider, Path: req.Path, Model: hint.Model, Source: Live, Status: Running}}
 
 	if ses.mode == Auto || ses.mode == ReplayOnly {
-		if found := ses.find(key, s.Matcher); found != nil {
+		// Faults only ever go to calls that are on the tape, so a rehearsal cannot reach a provider.
+		var st *step
+		if ses.faults != nil && ses.find(key, s.Matcher, false) != nil {
+			st = ses.faults.begin(key, started)
+		}
+		if st != nil && st.fault != nil && st.fault.Kind.Refuses() {
+			d.Source = Replay
+			s.inject(w, ses, d, st, started)
+			return
+		}
+		// A cut-off answer is not used up: the retry gets the same one.
+		if found := ses.find(key, s.Matcher, st == nil || st.fault == nil || st.fault.Kind != fault.Cut); found != nil {
 			d.Source, d.Usage, d.CostUSD = Replay, found.Usage, found.CostUSD
-			s.feed.add(d)
-			s.replay(w, r, d, found, started)
+			s.replay(w, r, ses, d, found, st, started)
 			return
 		}
 	}
@@ -192,37 +212,166 @@ func (s *Server) explain(ses *session, req tape.Request) string {
 	return msg
 }
 
-func (s *Server) replay(w http.ResponseWriter, r *http.Request, d *detail, c *tape.Call, started time.Time) {
+// list puts an attempt of a rehearsed call in the dashboard, and tells the attempt before it
+// that the app came back.
+func (s *Server) list(ses *session, d *detail, st *step, note string) {
+	if st == nil {
+		s.feed.add(d)
+		return
+	}
+	d.Fault = &FaultNote{Call: st.call.n, Attempt: st.attempt, Note: note, WaitedMs: st.waited}
+	if st.fault != nil {
+		d.Fault.Kind = st.fault.Kind
+	}
+	s.feed.add(d)
+	ses.faults.listed(st, d, note)
+	if st.before != nil {
+		s.feed.change(st.before, func(d *detail) { d.note(func(n *FaultNote) { n.Next, n.NextAfterMs = nextRetried, st.waited }) })
+	}
+}
+
+// inject answers with the error the provider would send. Nothing is sent to the provider.
+func (s *Server) inject(w http.ResponseWriter, ses *session, d *detail, st *step, started time.Time) {
+	reply := st.fault.Refusal(fault.FlavourOf(d.Provider, d.Path), d.Model, st.attempt, started)
+	note := map[fault.Kind]string{fault.RateLimit: fmt.Sprintf("rate limited, Retry-After %d s", st.fault.RetryAfter), fault.Overloaded: "overloaded", fault.ServerError: "server error"}[st.fault.Kind]
+	s.list(ses, d, st, note)
+	for name, value := range reply.Header {
+		w.Header().Set(name, value)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Tapedeck", "fault")
+	w.WriteHeader(reply.Status)
+	_, _ = w.Write(reply.Body)
+	ses.faults.end(st, reply.Status, false, nil, time.Now())
+	s.feed.change(d, func(d *detail) {
+		d.Status, d.HTTP, d.DurationMs = Done, reply.Status, time.Since(started).Milliseconds()
+		d.Response = tape.Response{Status: reply.Status, ContentType: "application/json", Chunks: []tape.Chunk{{Text: string(reply.Body)}}}
+	})
+}
+
+// wait sleeps unless the app hangs up first.
+func wait(r *http.Request, d time.Duration) bool {
+	select {
+	case <-time.After(d):
+		return true
+	case <-r.Context().Done():
+		return false
+	}
+}
+
+func (s *Server) replay(w http.ResponseWriter, r *http.Request, ses *session, d *detail, c *tape.Call, st *step, started time.Time) {
+	chunks := c.Response.Chunks
+	var inj *fault.Injection
+	place, note := -1, ""
+	if st != nil && st.fault != nil {
+		inj = st.fault
+		switch inj.Kind {
+		case fault.SlowStart:
+			note = "first byte held for " + seconds(inj.Delay)
+		case fault.Stall:
+			place = inj.Place(len(chunks))
+			note = fmt.Sprintf("went silent for %s after %s", seconds(inj.Delay), pieces(place, len(chunks)))
+			if place == 0 {
+				note = fmt.Sprintf("went silent for %s before the response", seconds(inj.Delay))
+			}
+		case fault.Cut:
+			place = inj.Place(len(chunks))
+			note = "connection cut after " + pieces(place, len(chunks))
+			if len(chunks) == 0 {
+				note = "connection cut before the response"
+			}
+		}
+	}
+	s.list(ses, d, st, note)
+	sent := tape.Response{Status: c.Response.Status, ContentType: c.Response.ContentType, Chunks: []tape.Chunk{}}
+	// finish records how the call ended, for the dashboard and for the report of the run.
+	finish := func(status Status, message string, first int64) {
+		delivered := status == Done && (inj == nil || inj.Kind != fault.Cut)
+		took := time.Since(started).Milliseconds()
+		if st != nil {
+			var left *int64
+			if status == Failed {
+				left = &took
+			}
+			ses.faults.end(st, c.Response.Status, delivered, left, time.Now())
+		}
+		s.feed.change(d, func(d *detail) {
+			d.Status, d.Error, d.HTTP, d.Response = status, message, c.Response.Status, sent
+			d.FirstMs, d.DurationMs = max(first, 0), took
+			if st != nil {
+				d.note(func(n *FaultNote) {
+					if status == Failed {
+						n.LeftMs = &took
+					} else if inj != nil && delivered {
+						n.Next = nextWaited
+					}
+				})
+			}
+		})
+	}
+	var held time.Duration // faults push the rest of the stream back
+	if inj != nil && inj.Kind == fault.SlowStart {
+		if !wait(r, inj.Delay) {
+			finish(Failed, "The app disconnected", -1)
+			return
+		}
+		held = inj.Delay
+	}
 	if c.Response.ContentType != "" {
 		w.Header().Set("Content-Type", c.Response.ContentType)
 	}
 	w.Header().Set("X-Tapedeck", "replay")
+	if inj != nil {
+		w.Header().Set("X-Tapedeck", "fault")
+	}
 	w.WriteHeader(c.Response.Status)
 	out := http.NewResponseController(w)
 	first := int64(-1)
-	for _, chunk := range c.Response.Chunks {
+	for i, chunk := range chunks {
+		data := chunk.Bytes()
+		if i == place && inj.Kind == fault.Cut {
+			if len(chunks) > 1 {
+				break
+			}
+			data = data[:len(data)/2] // a response in one piece is cut in the middle
+		}
+		if i == place && inj.Kind == fault.Stall {
+			_ = out.Flush()
+			if !wait(r, inj.Delay) {
+				finish(Failed, "The app disconnected", first)
+				return
+			}
+			held += inj.Delay
+		}
 		if s.Speed > 0 {
-			due := started.Add(time.Duration(float64(chunk.AtMs) / s.Speed * float64(time.Millisecond)))
-			select {
-			case <-time.After(time.Until(due)):
-			case <-r.Context().Done():
-				s.feed.change(d, func(d *detail) { d.Status, d.Error = Failed, "The app disconnected" })
+			due := started.Add(held + time.Duration(float64(chunk.AtMs)/s.Speed*float64(time.Millisecond)))
+			if !wait(r, time.Until(due)) {
+				finish(Failed, "The app disconnected", first)
 				return
 			}
 		}
-		if _, err := w.Write(chunk.Bytes()); err != nil {
-			s.feed.change(d, func(d *detail) { d.Status, d.Error = Failed, "The app disconnected" })
+		if _, err := w.Write(data); err != nil {
+			finish(Failed, "The app disconnected", first)
 			return
 		}
 		_ = out.Flush()
+		// Shown on the recorded clock, moved back by what the fault held up, so the dashboard can
+		// play the silence and the place of the cut.
+		piece := tape.Chunk{AtMs: chunk.AtMs + held.Milliseconds(), Text: chunk.Text, Base64: chunk.Base64}
+		if len(data) < len(chunk.Bytes()) {
+			piece = tape.Chunk{AtMs: piece.AtMs, Text: strings.ToValidUTF8(string(data), "")}
+		}
+		sent.Chunks = append(sent.Chunks, piece)
 		if first < 0 {
 			first = time.Since(started).Milliseconds()
 		}
 	}
-	s.feed.change(d, func(d *detail) {
-		d.Status, d.HTTP, d.Response = Done, c.Response.Status, c.Response
-		d.FirstMs, d.DurationMs = max(first, 0), time.Since(started).Milliseconds()
-	})
+	if inj != nil && inj.Kind == fault.Cut {
+		_ = out.Flush()
+		finish(Done, "", first)
+		panic(http.ErrAbortHandler) // the app must see a broken connection, not a short answer
+	}
+	finish(Done, "", first)
 }
 
 // Headers that belong to one connection, or that would reveal the browser or this proxy.
@@ -444,14 +593,21 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 func (s *Server) open(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Tape, Mode string }
+	var in struct {
+		Tape, Mode string
+		Faults     json.RawMessage
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	mode, err := ParseMode(in.Mode)
+	var plan *fault.Plan
+	if err == nil {
+		plan, err = fault.Parse(in.Faults)
+	}
 	var ses *session
 	if err == nil {
-		ses, err = newSession(in.Tape, mode, s.Library)
+		ses, err = newSession(in.Tape, mode, s.Library, plan)
 	}
 	if err != nil {
 		refuse(w, 400, "bad_session", err.Error())
@@ -460,11 +616,16 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.sessions[ses.id] = ses
 	s.mu.Unlock()
+	s.follow(ses)
 	urls := map[string]string{}
 	for name := range s.Upstreams {
 		urls[name] = "http://" + r.Host + "/s/" + ses.id + "/" + name
 	}
-	reply(w, 201, map[string]any{"id": ses.id, "urls": urls})
+	answer := map[string]any{"id": ses.id, "urls": urls}
+	if plan != nil {
+		answer["faults"] = plan
+	}
+	reply(w, 201, answer)
 }
 
 func (s *Server) finish(w http.ResponseWriter, r *http.Request) {
@@ -486,5 +647,53 @@ func (s *Server) finish(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 500, "not_saved", err.Error())
 		return
 	}
+	if ses.faults != nil {
+		for _, last := range ses.faults.finish() {
+			s.feed.change(last, func(d *detail) { d.note(func(n *FaultNote) { n.Next = nextGaveUp }) })
+		}
+		sum.Faults = ses.faults.report()
+	}
 	reply(w, 200, sum)
+}
+
+// follow keeps the faults of a session where the dashboard can find them after it ends.
+func (s *Server) follow(ses *session) {
+	if ses.faults == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rehearsals = append(s.rehearsals, ses.faults)
+	if len(s.rehearsals) > keepRehearsals {
+		s.rehearsals = slices.Clone(s.rehearsals[len(s.rehearsals)-keepRehearsals:])
+	}
+}
+
+// faults reports how the app has coped so far, for a test that wants to check it.
+func (s *Server) faults(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	ses := s.sessions[r.PathValue("id")]
+	s.mu.Unlock()
+	if ses == nil {
+		refuse(w, 404, "unknown_session", "This session does not exist or has finished")
+		return
+	}
+	if ses.faults == nil {
+		refuse(w, 400, "no_faults", "This session was opened without faults")
+		return
+	}
+	reply(w, 200, ses.faults.report())
+}
+
+func (s *Server) listRehearsals(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	runs := slices.Clone(s.rehearsals)
+	s.mu.Unlock()
+	reports := []*Resilience{}
+	for _, run := range slices.Backward(runs) {
+		if report := run.report(); report.Calls > 0 || !report.Finished {
+			reports = append(reports, report)
+		}
+	}
+	reply(w, 200, reports)
 }

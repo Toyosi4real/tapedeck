@@ -40,12 +40,24 @@ type Entry struct {
 	Usage      *tape.Usage `json:"usage"`
 	CostUSD    *float64    `json:"costUsd"`
 	Error      string      `json:"error,omitempty"`
+	Fault      *FaultNote  `json:"fault,omitempty"`
 }
 
 type detail struct {
 	Entry
 	Request  tape.Request  `json:"request"`
 	Response tape.Response `json:"response"`
+}
+
+// note changes the fault note. It is replaced, not edited, because copies of the entry are
+// read outside the feed's lock.
+func (d *detail) note(edit func(*FaultNote)) {
+	if d.Fault == nil {
+		return
+	}
+	n := *d.Fault
+	edit(&n)
+	d.Fault = &n
 }
 
 const keepEntries = 500

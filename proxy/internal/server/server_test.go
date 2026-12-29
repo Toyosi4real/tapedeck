@@ -18,6 +18,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/Toyosi4real/tapedeck/proxy/internal/fault"
 	"github.com/Toyosi4real/tapedeck/proxy/internal/meter"
 	"github.com/Toyosi4real/tapedeck/proxy/internal/tape"
 )
@@ -374,5 +375,393 @@ func TestDashboardSeesPastAndNewCalls(t *testing.T) {
 	r.post("/anthropic/v1/messages", `{"model":"second"}`)
 	if a, b := read(), read(); !strings.Contains(a, `"running"`) || !strings.Contains(b, `"done"`) {
 		t.Fatal(a, b)
+	}
+}
+
+// rehearse opens a replay session with faults. It returns the path to call, a function that
+// reports how the app has coped so far, and one that ends the session.
+func (r *rig) rehearse(name, faults string) (string, func() Resilience, func() summary) {
+	r.t.Helper()
+	status, body := r.post("/_tapedeck/sessions", fmt.Sprintf(`{"tape":%q,"mode":"replay","faults":%s}`, name, faults))
+	var s struct {
+		ID   string
+		URLs map[string]string
+	}
+	if json.Unmarshal([]byte(body), &s) != nil || status != 201 {
+		r.t.Fatalf("%d %s", status, body)
+	}
+	report := func() Resilience {
+		r.t.Helper()
+		resp, err := http.Get(r.url + "/_tapedeck/sessions/" + s.ID + "/faults")
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out Resilience
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != 200 {
+			r.t.Fatal(resp.StatusCode, err)
+		}
+		return out
+	}
+	return strings.TrimPrefix(s.URLs["anthropic"], r.url) + "/v1/messages", report, func() summary {
+		r.t.Helper()
+		status, body := r.post("/_tapedeck/sessions/"+s.ID+"/finish", `{"ok":true}`)
+		var sum summary
+		if json.Unmarshal([]byte(body), &sum) != nil || status != 200 {
+			r.t.Fatalf("%d %s", status, body)
+		}
+		return sum
+	}
+}
+
+// recorded makes a tape with one answer for each body, and returns the rig that holds it.
+func recorded(t *testing.T, provider http.HandlerFunc, bodies ...string) *rig {
+	t.Helper()
+	r := setup(t, provider, nil)
+	path, done := r.session("a", Record)
+	for _, body := range bodies {
+		r.post(path, body)
+	}
+	done(true)
+	return r
+}
+
+func sse(pieces int) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i := range pieces {
+			fmt.Fprintf(w, "data: piece %d\n\n", i+1)
+			w.(http.Flusher).Flush()
+			time.Sleep(3 * time.Millisecond)
+		}
+	}
+}
+
+func (r *rig) entries() []Entry {
+	past, _, stop := r.srv.feed.subscribe()
+	stop()
+	return past
+}
+
+func TestARateLimitIsInjectedThenTheCallGetsThrough(t *testing.T) {
+	r := recorded(t, counter(), `{"model":"claude-sonnet-5-6"}`, `{"model":"other"}`)
+	path, report, done := r.rehearse("a", `"rate-limit"`)
+	for attempt, want := range []int{429, 429, 200} {
+		req, _ := http.NewRequest("POST", r.url+path, strings.NewReader(`{"model":"claude-sonnet-5-6"}`))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("attempt %d: got %d %s", attempt+1, resp.StatusCode, body)
+		}
+		if want == 429 && (resp.Header.Get("Retry-After") != "1" || resp.Header.Get("X-Tapedeck") != "fault" || resp.Header.Get("X-Should-Retry") != "" || !strings.Contains(string(body), `"type":"rate_limit_error"`) || !strings.Contains(string(body), `"request_id":"`+resp.Header.Get("Request-Id")+`"`)) {
+			t.Fatalf("not what Anthropic sends: %v %s", resp.Header, body)
+		}
+		if want == 200 && string(body) != "answer 1" {
+			t.Fatalf("got %s", body)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if status, body := r.post(path, `{"model":"other"}`); status != 200 || body != "answer 2" {
+		t.Fatalf("the second call should be left alone: %d %s", status, body)
+	}
+	got := report()
+	if got.Scenario != "rate-limit" || got.Calls != 2 || got.Injected != 2 || got.Recovered != 1 || got.Retries != 2 || got.GaveUp != 0 || got.WaitedMs < 25 || got.Finished {
+		t.Fatalf("%+v", got)
+	}
+	call := got.Faulted[0]
+	if call.Call != 1 || call.Outcome != "recovered" || len(call.Attempts) != 3 || call.Attempts[0].HTTP != 429 || call.Attempts[2].HTTP != 200 || call.Attempts[2].Fault != "" || *call.Attempts[1].WaitedMs < 10 {
+		t.Fatalf("%+v", call)
+	}
+	sum := done()
+	if sum.Unused != 0 || sum.Faults == nil || sum.Faults.Recovered != 1 || !sum.Faults.Finished {
+		t.Fatalf("%+v", sum)
+	}
+	entries := r.entries()
+	first, last := entries[len(entries)-4], entries[len(entries)-2]
+	if first.Fault == nil || first.Fault.Kind != "rate_limit" || first.Fault.Next != "retried" || first.Fault.Note != "rate limited, Retry-After 1 s" || first.HTTP != 429 || first.Source != Replay || first.CostUSD != nil {
+		t.Fatalf("%+v %+v", first, first.Fault)
+	}
+	if last.Fault == nil || last.Fault.Kind != "" || last.Fault.Attempt != 3 || last.Fault.WaitedMs == nil || entries[len(entries)-1].Fault != nil {
+		t.Fatalf("%+v %+v", last, last.Fault)
+	}
+	if call.Attempts[0].ID != first.ID || r.hits.Load() != 2 {
+		t.Fatalf("attempt %d is not entry %d, or the provider was called: %d", call.Attempts[0].ID, first.ID, r.hits.Load())
+	}
+}
+
+func TestAnAppThatStopsTryingIsReportedAsGivingUp(t *testing.T) {
+	r := recorded(t, counter(), `{}`)
+	path, report, done := r.rehearse("a", `{"scenario":"outage","seed":3}`)
+	for range 3 {
+		if status, body := r.post(path, `{}`); status != 500 || !strings.Contains(body, `"api_error"`) {
+			t.Fatalf("%d %s", status, body)
+		}
+	}
+	if got := report(); got.Pending != 1 || got.GaveUp != 0 || got.Seed != 3 {
+		t.Fatalf("%+v", got)
+	}
+	sum := done()
+	if sum.Faults.GaveUp != 1 || sum.Faults.Injected != 3 || sum.Faults.Retries != 2 || sum.Faults.Faulted[0].Outcome != "gave_up" || sum.Unused != 1 {
+		t.Fatalf("%+v %+v", sum, sum.Faults)
+	}
+	entries := r.entries()
+	if last := entries[len(entries)-1]; last.Fault.Next != "gave_up" || entries[len(entries)-2].Fault.Next != "retried" {
+		t.Fatalf("%+v", last.Fault)
+	}
+	if r.hits.Load() != 1 {
+		t.Fatal("an injected fault reached the provider")
+	}
+}
+
+func TestOpenAIGetsOpenAIErrors(t *testing.T) {
+	r := setup(t, counter(), func(c *Config) { c.Upstreams["openai"] = c.Upstreams["anthropic"] })
+	const chat = "/openai/v1/chat/completions"
+	r.post(chat, `{"model":"gpt-x"}`)
+	r.post(chat, `{"model":"gpt-y"}`)
+	r.srv.fallback.faults = newRehearsal(mustPlan(t, `{"rules":[{"call":1,"fault":"rate_limit","retryAfter":2},{"call":2,"fault":"overloaded"}]}`), "run", "default")
+	req, _ := http.NewRequest("POST", r.url+chat, strings.NewReader(`{"model":"gpt-x"}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") != "2" || resp.Header.Get("Retry-After-Ms") != "2000" || resp.Header.Get("X-Request-Id") == "" || resp.Header.Get("Request-Id") != "" {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+	}
+	if !strings.Contains(string(body), `"code":"rate_limit_exceeded"`) || !strings.Contains(string(body), "Rate limit reached for gpt-x") || strings.Contains(string(body), `"request_id"`) {
+		t.Fatalf("%s", body)
+	}
+	if status, _ := r.post(chat, `{"model":"gpt-x"}`); status != 200 {
+		t.Fatalf("the retry got %d", status)
+	}
+	if status, body := r.post(chat, `{"model":"gpt-y"}`); status != 503 || !strings.Contains(body, `"type":"server_error"`) {
+		t.Fatalf("%d %s", status, body)
+	}
+}
+
+func mustPlan(t *testing.T, raw string) *fault.Plan {
+	t.Helper()
+	plan, err := fault.Parse(json.RawMessage(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan
+}
+
+func TestAStreamIsCutInTheMiddleAndTheRetryGetsAllOfIt(t *testing.T) {
+	r := recorded(t, sse(8), `{"stream":true}`)
+	read := func(path string) (string, error) {
+		resp, err := http.Post(r.url+path, "application/json", strings.NewReader(`{"stream":true}`))
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("got %d", resp.StatusCode)
+		}
+		body, err := io.ReadAll(resp.Body)
+		return string(body), err
+	}
+	whole := ""
+	for i := range 8 {
+		whole += fmt.Sprintf("data: piece %d\n\n", i+1)
+	}
+	for _, c := range []struct {
+		faults string
+		want   int
+	}{{`{"scenario":"cut-stream","seed":5}`, -1}, {`{"scenario":"cut-stream","seed":5}`, -1}, {`{"rules":[{"fault":"cut","after":3}]}`, 3}} {
+		path, report, _ := r.rehearse("a", c.faults)
+		half, err := read(path)
+		if err == nil {
+			t.Fatal("the app was not told that the stream broke off")
+		}
+		got := strings.Count(half, "data: ")
+		if got < 1 || got > 7 || !strings.HasPrefix(whole, half) || (c.want >= 0 && got != c.want) {
+			t.Fatalf("cut after %d pieces: %q", got, half)
+		}
+		if again, err := read(path); err != nil || again != whole {
+			t.Fatalf("the retry got %q, %v", again, err)
+		}
+		call := report().Faulted[0]
+		if call.Outcome != "recovered" || call.Attempts[0].Note != fmt.Sprintf("connection cut after %d of 8 pieces", got) {
+			t.Fatalf("%+v", call)
+		}
+		if c.want < 0 && got != 4 {
+			t.Fatalf("seed 5 used to cut after 4 pieces and now cuts after %d", got)
+		}
+	}
+	if r.hits.Load() != 1 {
+		t.Fatal("a rehearsal reached the provider")
+	}
+}
+
+func TestAResponseInOnePieceIsCutInside(t *testing.T) {
+	r := recorded(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"content":"a whole answer"}`) }, `{}`)
+	path, _, _ := r.rehearse("a", `"cut-stream"`)
+	resp, err := http.Post(r.url+path, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if body, err := io.ReadAll(resp.Body); err == nil || string(body) != `{"content":"a ` {
+		t.Fatalf("%q %v", body, err)
+	}
+}
+
+func TestSlowAndSilentResponses(t *testing.T) {
+	r := recorded(t, sse(6), `{}`)
+	for _, faults := range []string{`{"scenario":"slow-start","delayMs":120}`, `{"scenario":"stalled-stream","delayMs":120}`} {
+		path, _, done := r.rehearse("a", faults)
+		started := time.Now()
+		resp, err := http.Post(r.url+path, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := time.Since(started)
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if took := time.Since(started); err != nil || strings.Count(string(body), "data: ") != 6 || took < 120*time.Millisecond {
+			t.Fatalf("%s: %q after %s, %v", faults, body, took, err)
+		}
+		if slow := strings.Contains(faults, "slow"); slow != (first >= 120*time.Millisecond) {
+			t.Fatalf("%s: the first byte came after %s", faults, first)
+		}
+		got := done().Faults
+		if got.Waited != 1 || got.Injected != 1 || got.Retries != 0 || got.Faulted[0].Outcome != "waited" {
+			t.Fatalf("%s: %+v", faults, got)
+		}
+	}
+
+	// An app with its own time limit hangs up, tries again and gets the answer.
+	path, _, done := r.rehearse("a", `{"scenario":"stalled-stream","delayMs":5000}`)
+	impatient := http.Client{Timeout: 80 * time.Millisecond}
+	resp, err := impatient.Post(r.url+path, "application/json", strings.NewReader(`{}`))
+	if err == nil {
+		_, err = io.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("the stream did not go silent")
+	}
+	for range 100 { // the proxy notices a little after the app has gone
+		if e := r.entries(); e[len(e)-1].Status == Failed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status, body := r.post(path, `{}`); status != 200 || strings.Count(body, "data: ") != 6 {
+		t.Fatalf("%d %s", status, body)
+	}
+	got := done().Faults
+	if got.Recovered != 1 || got.Faulted[0].Attempts[0].LeftMs == nil || *got.Faulted[0].Attempts[0].LeftMs < 70 {
+		t.Fatalf("%+v", got)
+	}
+	entries := r.entries()
+	if hung := entries[len(entries)-2]; hung.Status != Failed || hung.Fault.LeftMs == nil || hung.Fault.Next != "retried" {
+		t.Fatalf("%+v %+v", hung, hung.Fault)
+	}
+}
+
+func TestTheSameSeedReplaysTheSameBadDay(t *testing.T) {
+	bodies := make([]string, 12)
+	for i := range bodies {
+		bodies[i] = fmt.Sprintf(`{"n":%d}`, i)
+	}
+	r := recorded(t, sse(4), bodies...)
+	day := func(faults string) (string, summary) {
+		path, _, done := r.rehearse("a", faults)
+		var log strings.Builder
+		for _, body := range bodies {
+			for attempt := 0; attempt < 4; attempt++ {
+				resp, err := http.Post(r.url+path, "application/json", strings.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				text, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				fmt.Fprintf(&log, "%s %d %d %v\n", body, resp.StatusCode, len(text), err != nil)
+				if resp.StatusCode == 200 && err == nil {
+					break
+				}
+			}
+		}
+		return log.String(), done()
+	}
+	first, sum := day(`{"scenario":"bad-day","seed":11,"delayMs":1}`)
+	again, _ := day(`{"scenario":"bad-day","seed":11,"delayMs":1}`)
+	other, _ := day(`{"scenario":"bad-day","seed":12,"delayMs":1}`)
+	if first != again {
+		t.Fatalf("one seed, two days:\n%s\n%s", first, again)
+	}
+	if first == other {
+		t.Fatal("two seeds gave the same day")
+	}
+	if f := sum.Faults; f.Calls != 12 || f.Injected == 0 || f.GaveUp != 0 || f.Recovered+f.Waited != len(f.Faulted) || sum.Unused != 0 {
+		t.Fatalf("%+v", f)
+	}
+	if r.hits.Load() != 12 {
+		t.Fatal("a rehearsal reached the provider")
+	}
+}
+
+func TestFaultsNeverTouchCallsThatAreNotOnTheTape(t *testing.T) {
+	r := setup(t, counter(), nil)
+	status, body := r.post("/_tapedeck/sessions", `{"tape":"new","mode":"auto","faults":"outage"}`)
+	var s struct {
+		ID     string
+		URLs   map[string]string
+		Faults struct {
+			Scenario string
+			Seed     int64
+		}
+	}
+	if json.Unmarshal([]byte(body), &s) != nil || status != 201 || s.Faults.Scenario != "outage" || s.Faults.Seed < 1 {
+		t.Fatalf("%d %s", status, body)
+	}
+	path := strings.TrimPrefix(s.URLs["anthropic"], r.url) + "/v1/messages"
+	if status, body := r.post(path, `{}`); status != 200 || body != "answer 1" {
+		t.Fatalf("a call that had to be recorded got a fault: %d %s", status, body)
+	}
+	if status, _ := r.post(path, `{}`); status != 500 || r.hits.Load() != 1 {
+		t.Fatalf("now that it is on the tape it should fail without a call: %d, %d calls", status, r.hits.Load())
+	}
+}
+
+func TestFaultsForAppsWithoutASession(t *testing.T) {
+	plan := mustPlan(t, `{"scenario":"overloaded","seed":4}`)
+	r := setup(t, counter(), func(c *Config) { c.Faults = plan })
+	r.post("/anthropic/v1/messages", `{}`)
+	for _, want := range []int{529, 529, 200} {
+		if status, _ := r.post("/anthropic/v1/messages", `{}`); status != want {
+			t.Fatalf("got %d, want %d", status, want)
+		}
+	}
+	resp, err := http.Get(r.url + "/_tapedeck/rehearsals")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var runs []Resilience
+	if json.NewDecoder(resp.Body).Decode(&runs) != nil || len(runs) != 1 || runs[0].Tape != "default" || runs[0].Recovered != 1 || runs[0].Seed != 4 {
+		t.Fatalf("%+v", runs)
+	}
+}
+
+func TestFaultMistakesAreRefusedWhenTheSessionOpens(t *testing.T) {
+	r := setup(t, counter(), nil)
+	for faults, want := range map[string]string{`"rate-limits"`: "unknown fault scenario", `{"rules":[{"fault":"cut","times":"twice"}]}`: "fault rule 1: times must be 1 or more"} {
+		if status, body := r.post("/_tapedeck/sessions", `{"tape":"a","mode":"replay","faults":`+faults+`}`); status != 400 || !strings.Contains(body, want) {
+			t.Errorf("%s: %d %s", faults, status, body)
+		}
+	}
+	path, done := r.session("a", Auto)
+	_ = path
+	if sum := done(true); sum.Faults != nil {
+		t.Fatal("a session without faults reported some")
 	}
 }
