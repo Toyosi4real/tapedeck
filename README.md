@@ -10,6 +10,7 @@ Tapedeck is a small proxy between your app and the provider. Your app keeps usin
 - **A missing recording explains itself.** You see which field changed, such as `messages[0].content: recorded "hello", received "goodbye"`.
 - **The spending limit holds under load.** Each call sets aside its worst-case cost before it is sent, so calls running at the same time cannot pass the limit together.
 - **A failed test never replaces a good tape.** New recordings are only kept if the test passes.
+- **Bad days can be rehearsed.** A replay can answer with a rate limit, an overload, a slow start, a silence or a cut-off stream, and you see whether your app retried, waited or gave up. It costs nothing and repeats exactly.
 - **Tapes are readable JSON.** They can be reviewed and compared like code.
 - **The dashboard shows each call.** Read the conversation, play back the stream, and compare any two calls word by word.
 
@@ -53,6 +54,8 @@ export OPENAI_BASE_URL=http://localhost:4141/openai/v1
 | `--ignore` | body field to leave out when matching, and it can be given more than once |
 | `--upstream` | another provider as `name=url`, reached at `/name`, and it can be given more than once |
 | `--prices` | JSON file with the prices of more models |
+| `--faults` | make replayed calls fail as providers do, by the name of a scenario from [Rehearse a bad day](#rehearse-a-bad-day) |
+| `--seed` | number that decides the faults, so a run can be repeated exactly |
 
 A prices file gives dollars for each million tokens. Only `input` and `output` are needed:
 
@@ -110,6 +113,64 @@ Settings go in the `[pytest]` section of `pytest.ini`, and `--tapedeck-mode` set
 | `tapedeck_upstreams` | extra providers, one `name=url` on each line |
 | `tapedeck_budget` | most to spend in dollars before calls are refused |
 
+## Rehearse a bad day
+
+Providers have bad days: they rate limit, they are overloaded, streams hang or break off. Tapedeck can replay a tape that way, so you find out what your app does before it happens for real. The fault is made up by Tapedeck and nothing is sent to the provider, so a rehearsal is free.
+
+```ts
+test('survives a rate limit', () =>
+  deck.withTape('polite', async (tape) => {
+    const client = new Anthropic({ baseURL: tape.url('anthropic') });
+    await client.messages.create(question); // gets 429 twice, then the recorded answer
+    const report = await tape.resilience();
+    assert.equal(report.recovered, 1);
+    assert.equal(report.retries, 2);
+  }, { faults: 'rate-limit' }));
+```
+
+```python
+@pytest.mark.tape("shared/greeting", faults="rate-limit")
+def test_survives_a_rate_limit(tape):
+    client = Anthropic(base_url=tape.url("anthropic"))
+    ...
+    assert tape.resilience()["recovered"] == 1
+```
+
+| Scenario | What happens |
+|---|---|
+| `rate-limit` | the first call gets 429 with `Retry-After: 1` twice, then its answer |
+| `overloaded` | the first call gets 529 from Anthropic, or 503 from OpenAI, twice |
+| `outage` | every call gets 500, every time |
+| `slow-start` | the first byte of the first call is held back for 2 seconds |
+| `stalled-stream` | the first call goes silent for 2 seconds part way through |
+| `cut-stream` | the connection of the first call breaks part way through |
+| `bad-day` | about half the calls get one of the above, chosen by the seed |
+
+The errors have the status, headers and body that the provider sends, so the official libraries treat them as the real thing. Each call is counted once, however often it is retried.
+
+For other cases, write rules. This one fails the second call three times and cuts the fourth after two pieces:
+
+```ts
+{ faults: { rules: [
+  { call: 2, fault: 'overloaded', times: 3 },
+  { call: 4, fault: 'cut', after: 2 },
+] } }
+```
+
+A rule takes `call` (a number or `"all"`), `fault` (`rate_limit`, `overloaded`, `server_error`, `slow_start`, `stall` or `cut`), `times` (a number or `"always"`), `retryAfter` in seconds, `delayMs` and `after`. Rules can be combined with a scenario, and then they come first. `retryAfter` and `delayMs` can also be set once for the whole plan, as in `{ scenario: 'rate-limit', retryAfter: 0 }`.
+
+**The same seed gives the same faults.** If you do not choose a seed, Tapedeck chooses one and prints it with the failure:
+
+```
+Tapedeck injected faults (bad-day) with seed 48213. Set TAPEDECK_SEED=48213 to get the same ones again.
+```
+
+In pytest, `--tapedeck-faults=bad-day` gives every test that uses a tape a bad day, and `--tapedeck-seed=48213` repeats one. Without tests, start the proxy with `bin/tapedeck --mode replay --faults bad-day --seed 48213`.
+
+The dashboard marks each call that got a fault and says what the app did next: retried and after how long, waited, hung up or gave up. Open such a call to see every attempt in order. Each run gets a summary under Rehearsals.
+
+Only calls that are answered from tape get a fault. In `auto` mode a call that still has to be recorded goes to the provider as usual, and `record` and `pass` modes have no faults at all.
+
 **Before you commit tapes**
 
 ```sh
@@ -145,6 +206,7 @@ The dashboard is compiled into the Go program.
 - The limit covers text. Files the provider fetches itself, such as images given as links, and extra fees for tools the provider runs are not counted.
 - The price of a call you cancel is not known, so its worst case is counted.
 - Tapes hold whole prompts and answers. Check them for personal data before sharing them.
+- With faults, a request that is sent again while its first attempt has no answer counts as a retry. Two identical requests sent at the same moment are therefore seen as one call and its retry.
 - WebSocket and realtime APIs are not supported.
 - One proxy should own a tape folder at a time.
 - Windows is untested.

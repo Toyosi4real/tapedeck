@@ -58,4 +58,20 @@ const ask = async (script: Script, model = 'claude-sonnet-5-6'): Promise<void> =
 for (const s of SCRIPTS) await ask(s);
 for (const s of SCRIPTS) await ask(s); // the same again, now replayed
 await ask(SCRIPTS[0]!, 'claude-opus-5-6'); // could cost more than what is left of the limit
+
+// The same questions on a bad day. Faults are injected into the replays, and this small app
+// retries the way a careful one would. None of it reaches the provider.
+const rehearse = async (script: Script, faults: object, tries: number): Promise<void> => {
+  const post = (url: string, body: object): Promise<Response> => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const session = await (await post(`${base}/_tapedeck/sessions`, { tape: 'support-bot', mode: 'replay', faults })).json() as { id: string; urls: Record<string, string> };
+  for (let attempt = 1; attempt <= tries; attempt++) {
+    const response = await post(`${session.urls.anthropic}/v1/messages`, request(script.ask, 'claude-sonnet-5-6'));
+    if (await response.text().then(() => response.ok, () => false)) break;
+    if (attempt < tries) await sleep(Number(response.headers.get('retry-after') ?? 0.4) * 1000);
+  }
+  await post(`${base}/_tapedeck/sessions/${session.id}/finish`, { ok: true });
+};
+await rehearse(SCRIPTS[0]!, { scenario: 'rate-limit', seed: 7 }, 4);
+await rehearse(SCRIPTS[1]!, { scenario: 'cut-stream', seed: 7 }, 3);
+await rehearse(SCRIPTS[2]!, { scenario: 'outage', seed: 7 }, 3);
 console.log(`Open ${base} to look around. Press Ctrl+C to stop.`);
