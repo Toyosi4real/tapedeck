@@ -1,15 +1,22 @@
 import { useMemo, useState } from 'react';
 import { readRequest, readResponse, type Part, type Turn } from '../../client/src/transcript.ts';
+import type { Resilience } from '../../client/src/faults.ts';
 import type { Recording } from './api.ts';
 import { Deck } from './Deck.tsx';
 import { count, money } from './format.ts';
+import { Attempts } from './Rehearsal.tsx';
 
-export function Detail({ recording, running, pinned, onPin }: { recording: Recording; running: boolean; pinned: boolean; onPin(): void }) {
+export function Detail({ recording, running, pinned, onPin, runs, onSelect }: { recording: Recording; running: boolean; pinned: boolean; onPin(): void; runs: Resilience[]; onSelect(key: string): void }) {
   const { request, response, usage, costUsd } = recording;
   const [at, setAt] = useState<number | null>(null); // null shows the whole response
   const [raw, setRaw] = useState(false);
   const conversation = useMemo(() => readRequest(request), [request]);
   const answer = useMemo(() => readResponse(response, at ?? Infinity), [response, at]);
+  // The run this call belongs to, if a fault was injected into it or into an attempt before it.
+  const rehearsed = useMemo(() => {
+    for (const run of runs) for (const call of run.faulted) if (call.attempts.some((a) => a.id === recording.id)) return { run, call };
+    return null;
+  }, [runs, recording.id]);
 
   return (
     <article>
@@ -20,11 +27,13 @@ export function Detail({ recording, running, pinned, onPin }: { recording: Recor
           <div><dt>Model</dt><dd>{recording.model || 'not given'}</dd></div>
           {usage && <div><dt>Tokens in</dt><dd>{count(usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite5m ?? 0) + (usage.cacheWrite1h ?? 0))}{usage.cacheRead ? ` (${count(usage.cacheRead)} from cache)` : ''}</dd></div>}
           {usage && <div><dt>Tokens out</dt><dd>{count(usage.output)}</dd></div>}
-          <div><dt>Cost</dt><dd>{costUsd === null ? 'unknown' : money(costUsd)}</dd></div>
+          <div><dt>Cost</dt><dd>{costUsd !== null ? money(costUsd) : rehearsed?.call.attempts.some((a) => a.id === recording.id && a.fault) ? 'nothing' : 'unknown'}</dd></div>
           {answer.stopReason && at === null && <div><dt>Stopped because</dt><dd>{answer.stopReason.replaceAll('_', ' ')}</dd></div>}
         </dl>
         {recording.error && <p className="error pre">{recording.error}</p>}
       </header>
+
+      {rehearsed && <Attempts run={rehearsed.run} call={rehearsed.call} current={recording.id!} onSelect={onSelect} />}
 
       {response.chunks.length > 1 && <Deck response={response} at={at} onSeek={setAt} />}
 

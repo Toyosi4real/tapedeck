@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
+import type { FaultKind, Resilience } from '../../client/src/faults.ts';
 import type { Tape, TapeRequest, TapeResponse, Usage } from '../../client/src/tape.ts';
+
+/** On a call that had a fault injected, or that was the retry of one. Keep in step with proxy/internal/server/rehearsal.go. */
+export interface FaultNote { call: number; attempt: number; kind?: FaultKind; note?: string; waitedMs?: number; leftMs?: number; next?: 'retried' | 'waited' | 'gave_up'; nextAfterMs?: number }
 
 export interface Entry {
   id: number;
@@ -16,12 +20,15 @@ export interface Entry {
   usage: Usage | null;
   costUsd: number | null;
   error?: string;
+  fault?: FaultNote;
 }
 export interface TapeInfo { name: string; calls: number; error?: string }
 export interface ProxyState { mode: string; tape: string; budget: { limitUsd: number; spentUsd: number; reservedUsd: number }; providers: string[] }
 
 /** One call, whether it comes from the live list or from a tape. */
 export interface Recording {
+  /** The number of the call in the list. Recordings read from a tape have none. */
+  id?: number;
   title: string;
   model: string;
   request: TapeRequest;
@@ -41,10 +48,11 @@ async function get<T>(url: string): Promise<T> {
 export const api = {
   state: () => get<ProxyState>('state'),
   tapes: () => get<TapeInfo[]>('tapes'),
+  rehearsals: () => get<Resilience[]>('rehearsals'),
   tape: (name: string) => get<Tape>(`tapes/${name.split('/').map(encodeURIComponent).join('/')}`),
   call: async (id: number): Promise<Recording> => {
     const d = await get<Entry & { request: TapeRequest; response: TapeResponse }>(`calls/${id}`);
-    return { title: `Call ${id}`, model: d.model, request: d.request, response: d.response, usage: d.usage, costUsd: d.costUsd, error: d.error ?? null };
+    return { id, title: `Call ${id}`, model: d.model, request: d.request, response: d.response, usage: d.usage, costUsd: d.costUsd, error: d.error ?? null };
   },
 };
 

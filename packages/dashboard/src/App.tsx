@@ -1,21 +1,32 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Call } from '../../client/src/tape.ts';
 import { api, useCalls, useLoaded, type Entry, type ProxyState, type Recording } from './api.ts';
 import { Compare } from './Compare.tsx';
 import { Detail } from './Detail.tsx';
 import { Overview } from './Overview.tsx';
+import { faultLabel, Rehearsals, whatNext } from './Rehearsal.tsx';
 import { money, ms } from './format.ts';
 
 const fromTape = (call: Call, title: string): Recording => ({ title, model: call.model ?? '', request: call.request, response: call.response, usage: call.usage ?? null, costUsd: call.costUsd ?? null, error: null });
 
 export function App() {
   const { calls, connected } = useCalls();
-  const [view, setView] = useState<'calls' | 'tapes'>('calls');
+  const [view, setView] = useState<'calls' | 'tapes' | 'runs'>('calls');
   const [selected, setSelected] = useState<string | null>(null);
   const [tape, setTape] = useState<string | null>(null);
   const [pinned, setPinned] = useState<Recording | null>(null);
   const finished = calls.filter((c) => c.status !== 'running').length;
   const { data: state } = useLoaded(`${finished}:${connected}`, api.state);
+  // A run can end without any call changing, so an open one is asked about again now and then.
+  const [tick, setTick] = useState(0);
+  const faults = calls.filter((c) => c.fault).map((c) => `${c.id}${c.status}${c.fault!.next ?? ''}`).join();
+  const { data: runs } = useLoaded(`${faults}:${connected}:${tick}`, api.rehearsals);
+  const waiting = runs?.some((r) => !r.finished && r.calls > 0) ?? false;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => setTick((n) => n + 1), 3000);
+    return () => clearInterval(timer);
+  }, [waiting]);
 
   const entry = calls.find((c) => `call:${c.id}` === selected);
   const { data: loaded, error } = useLoaded(`${selected}:${entry?.status}`, async (): Promise<{ key: string; recording: Recording } | null> => {
@@ -38,17 +49,19 @@ export function App() {
       {!connected && <p className="banner" role="status">Tapedeck has stopped or is restarting. Trying to reconnect...</p>}
       <div className="list">
         <nav className="switch" aria-label="View">
-          {(['calls', 'tapes'] as const).map((v) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v === 'calls' ? 'Calls' : 'Tapes'}</button>)}
+          {(['calls', 'tapes', 'runs'] as const).filter((v) => v !== 'runs' || runs?.length).map((v) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{{ calls: 'Calls', tapes: 'Tapes', runs: 'Rehearsals' }[v]}</button>)}
         </nav>
-        {view === 'calls' ? <Calls calls={calls} selected={selected} onSelect={setSelected} /> : <Tapes open={tape} refresh={finished} onOpen={setTape} selected={selected} onSelect={setSelected} />}
+        {view === 'calls' && <Calls calls={calls} selected={selected} onSelect={setSelected} />}
+        {view === 'tapes' && <Tapes open={tape} refresh={finished} onOpen={setTape} selected={selected} onSelect={setSelected} />}
+        {view === 'runs' && <Rehearsals runs={runs ?? []} onSelect={setSelected} compact />}
       </div>
       <main className="detail">
         {selected && <button className="back" onClick={() => setSelected(null)}>Back to list</button>}
         {error && selected && <p className="error pad" role="alert">{error}</p>}
-        {!selected && <Overview calls={calls} state={state} onSelect={setSelected} />}
+        {!selected && <Overview calls={calls} state={state} runs={runs ?? []} onSelect={setSelected} />}
         {recording && pinned && pinned !== recording
           ? <Compare before={pinned} after={recording} onClose={() => setPinned(null)} />
-          : recording && <Detail key={selected} recording={recording} running={entry?.status === 'running'} pinned={pinned === recording} onPin={() => setPinned(pinned === recording ? null : recording)} />}
+          : recording && <Detail key={selected} recording={recording} running={entry?.status === 'running'} pinned={pinned === recording} onPin={() => setPinned(pinned === recording ? null : recording)} runs={runs ?? []} onSelect={setSelected} />}
       </main>
     </div>
   );
@@ -78,7 +91,7 @@ function Calls({ calls, selected, onSelect }: { calls: Entry[]; selected: string
           <button className={`row ${c.source}`} aria-current={selected === `call:${c.id}` || undefined} onClick={() => onSelect(`call:${c.id}`)}>
             <span className="name">{c.model || c.path}</span>
             <span className="num">{c.costUsd !== null && (c.source === 'replay' ? <s aria-label={`saved ${money(c.costUsd)}`}>{money(c.costUsd)}</s> : money(c.costUsd))}</span>
-            <span className="sub"><Badge entry={c} />{c.error ?? c.tape}</span>
+            <span className="sub" title={c.tape}><Badge entry={c} />{c.fault ? whatNext(c) : c.error ?? c.tape}</span>
             <span className="num sub">{c.status === 'running' ? 'running' : c.status === 'done' ? ms(c.durationMs) : ''}</span>
           </button>
         </li>
@@ -88,6 +101,7 @@ function Calls({ calls, selected, onSelect }: { calls: Entry[]; selected: string
 }
 
 function Badge({ entry }: { entry: Entry }) {
+  if (entry.fault?.kind) return <span className="badge fault">{faultLabel(entry)}</span>;
   if (entry.status === 'blocked' || entry.status === 'failed') return <span className="badge bad">{entry.status}</span>;
   return <span className={`badge ${entry.source}`}>{entry.source}{entry.http >= 400 ? ` ${entry.http}` : ''}</span>;
 }
