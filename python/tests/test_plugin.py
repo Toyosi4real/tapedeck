@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tapedeck import Tapedeck, TapedeckError, default_mode
+from tapedeck._client import fault_plan
 from tapedeck.plugin import _tape_name
 
 BINARY = str(Path(__file__).parents[2] / "bin" / "tapedeck")
@@ -126,8 +127,11 @@ def test_settings_with_mistakes_are_explained(project, provider, pytester, setti
 @pytest.mark.parametrize(
     "marker, message",
     [
-        ("tape('a', mod='replay')", "the tape marker takes one name and mode=*, not mod"),
-        ("tape('a', 'replay')", "the tape marker takes one name and mode=*, not 2 names"),
+        ("tape('a', mod='replay')", "the tape marker takes one name, mode=, faults= and seed=*, not mod"),
+        ("tape('a', 'replay')", "the tape marker takes one name, mode=, faults= and seed=*, not 2 names"),
+        ("tape('a', faults='rate-limits')", "the tape marker has faults='rate-limits'. Use rate-limit, overloaded, outage, *"),
+        ("tape('a', faults='bad-day', seed='7')", "the tape marker has seed='7'. Use a whole number from 0 up."),
+        ("tape('a', seed=7)", "the tape marker has seed= but no faults=. A seed only decides faults."),
         ("tape('a', mode='reply')", "the tape marker has mode='reply'. Use auto, replay, record or pass."),
         ("tape(mode)", "the tape marker needs the name of a tape, not *"),
     ],
@@ -137,6 +141,60 @@ def test_marker_mistakes_are_explained(project, provider, marker, message):
     result.assert_outcomes(errors=1)
     result.stdout.fnmatch_lines([f"*{message}*"])
     assert provider.calls == 0
+
+
+RETRYING = """
+import urllib.error, pytest
+
+def patient(ask, tries=4):
+    errors = []
+    for _ in range(tries):
+        try:
+            return ask(), errors
+        except urllib.error.HTTPError as error:
+            errors.append((error.code, error.headers["Retry-After"]))
+    return None, errors
+"""
+
+
+def test_a_marked_test_rehearses_a_rate_limit(project, provider):
+    record = "import pytest\n@pytest.mark.tape('shared')\ndef test_a(ask): assert ask() == 1"
+    project(record).assert_outcomes(passed=1)
+    result = project(
+        RETRYING
+        + """
+@pytest.mark.tape("shared", mode="replay", faults={"scenario": "rate-limit", "retryAfter": 0}, seed=9)
+def test_a(ask, tape):
+    assert tape.faults == {"scenario": "rate-limit", "seed": 9}
+    assert patient(ask) == (1, [(429, "0"), (429, "0")])
+    report = tape.resilience()
+    assert (report["injected"], report["recovered"], report["retries"], report["gaveUp"]) == (2, 1, 2, 0)
+    assert [a["http"] for a in report["faulted"][0]["attempts"]] == [429, 429, 200]
+"""
+    )
+    result.assert_outcomes(passed=1)
+    assert provider.calls == 1
+
+
+def test_a_whole_run_can_have_a_bad_day_and_be_repeated(project, provider):
+    project("def test_a(ask): assert ask() == 1\ndef test_b(ask): assert ask() == 2").assert_outcomes(passed=2)
+    fragile = "def test_a(ask): assert ask() == 1\ndef test_b(ask): assert ask() == 2"
+    result = project(fragile, "--tapedeck-faults=outage", "--tapedeck-seed=5")
+    result.assert_outcomes(failed=2)
+    result.stdout.fnmatch_lines(["*Faults were injected (outage) with seed 5. Repeat them with --tapedeck-seed=5*"])
+    sturdy = RETRYING + "def test_a(ask):\n    answer, errors = patient(ask, 9)\n    assert answer == 1, errors"
+    outcomes = [project(sturdy, "--tapedeck-faults=bad-day", "--tapedeck-seed=1", "-rA").stdout.str() for _ in range(2)]
+    assert "1 passed" in outcomes[0] and "1 passed" in outcomes[1]
+    assert provider.calls == 2
+
+
+def test_the_seed_can_come_from_the_environment():
+    assert fault_plan("bad-day", env={}) == {"scenario": "bad-day"}
+    assert fault_plan("bad-day", env={"TAPEDECK_SEED": "12"}) == {"scenario": "bad-day", "seed": 12}
+    assert fault_plan({"rules": [{"fault": "cut"}], "seed": 3}, env={"TAPEDECK_SEED": "12"})["seed"] == 3
+    assert fault_plan("bad-day", 4, env={"TAPEDECK_SEED": "12"})["seed"] == 4
+    with pytest.raises(TapedeckError, match="TAPEDECK_SEED is 'soon'"):
+        fault_plan("bad-day", env={"TAPEDECK_SEED": "soon"})
 
 
 @pytest.mark.parametrize(
@@ -159,6 +217,10 @@ def test_errors_are_clear(tmp_path):
     with Tapedeck(str(tmp_path), binary=BINARY) as deck:
         with pytest.raises(TapedeckError, match="tape name may only use"):
             deck.session("../outside", "auto")
+        with pytest.raises(TapedeckError, match='unknown fault scenario "rainy-day": use rate-limit'):
+            deck.session("a", "replay", "rainy-day")
+        with pytest.raises(TapedeckError, match="This session was opened without faults"):
+            deck.session("a", "auto").resilience()
         with pytest.raises(TapedeckError, match="no provider called 'gemini'"):
             deck.session("a", "auto").url("gemini")
     with pytest.raises(TapedeckError, match="is not answering. It may have stopped"):

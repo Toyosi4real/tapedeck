@@ -8,7 +8,7 @@ from typing import Iterator
 
 import pytest
 
-from ._client import MODES, Session, Tapedeck, TapedeckError, default_mode
+from ._client import MODES, SCENARIOS, Session, Tapedeck, TapedeckError, default_mode
 
 _failed = pytest.StashKey[bool]()
 
@@ -16,6 +16,8 @@ _failed = pytest.StashKey[bool]()
 def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup("tapedeck")
     group.addoption("--tapedeck-mode", choices=MODES, help="override how tapes are used in this run")
+    group.addoption("--tapedeck-faults", choices=SCENARIOS, help="make replayed calls fail the way providers do, in every test that uses a tape")
+    group.addoption("--tapedeck-seed", type=int, help="number that decides the faults, to repeat a run exactly")
     parser.addini("tapedeck_tapes", "folder that holds the tapes", default="tapes")
     parser.addini("tapedeck_ignore", "body fields to ignore when matching requests", type="linelist", default=[])
     parser.addini("tapedeck_upstreams", "extra providers, one name=url on each line", type="linelist", default=[])
@@ -23,7 +25,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line("markers", "tape(name, mode=None): choose the tape of a test, and how it is used")
+    config.addinivalue_line("markers", "tape(name, mode=None, faults=None, seed=None): choose the tape of a test, how it is used, and the faults it is replayed with")
 
 
 @pytest.hookimpl(wrapper=True)
@@ -59,29 +61,43 @@ def _tape_name(nodeid: str) -> str:
     return "/".join(re.sub(r"[^A-Za-z0-9_-]+", "-", part).strip("-") or "_" for part in parts)
 
 
-def _read_marker(marker: pytest.Mark) -> "tuple[str | None, str | None]":
-    """The name and mode a test asked for. A mistyped `mode=` would otherwise be ignored without a word."""
-    extra = sorted(set(marker.kwargs) - {"mode"})
+def _read_marker(marker: pytest.Mark) -> "tuple[str | None, str | None, object, int | None]":
+    """What a test asked for. A mistyped `mode=` would otherwise be ignored without a word."""
+    extra = sorted(set(marker.kwargs) - {"mode", "faults", "seed"})
     if len(marker.args) > 1 or extra:
         found = ", ".join(extra) or f"{len(marker.args)} names"
-        raise pytest.UsageError(f"the tape marker takes one name and mode=, as in tape('shared/greeting', mode='replay'), not {found}")
+        raise pytest.UsageError(f"the tape marker takes one name, mode=, faults= and seed=, as in tape('shared/greeting', mode='replay'), not {found}")
     name = marker.args[0] if marker.args else None
     mode = marker.kwargs.get("mode")
+    faults = marker.kwargs.get("faults")
+    seed = marker.kwargs.get("seed")
     if name is not None and not isinstance(name, str):
         raise pytest.UsageError(f"the tape marker needs the name of a tape, not {name!r}")
     if mode is not None and mode not in MODES:
         raise pytest.UsageError(f"the tape marker has mode={mode!r}. Use auto, replay, record or pass.")
-    return name, mode
+    if faults is not None and not isinstance(faults, dict) and faults not in SCENARIOS:
+        raise pytest.UsageError(f"the tape marker has faults={faults!r}. Use {', '.join(SCENARIOS)}, or a plan such as {{'rules': [...]}}.")
+    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int) or seed < 0):
+        raise pytest.UsageError(f"the tape marker has seed={seed!r}. Use a whole number from 0 up.")
+    if seed is not None and faults is None:
+        raise pytest.UsageError("the tape marker has seed= but no faults=. A seed only decides faults.")
+    return name, mode, faults, seed
 
 
 @pytest.fixture
 def tape(request: pytest.FixtureRequest, tapedeck: Tapedeck) -> Iterator[Session]:
     """A tape for this test. A new recording is only kept if the test passes."""
     marker = request.node.get_closest_marker("tape")
-    marked_name, marked_mode = _read_marker(marker) if marker else (None, None)
+    marked_name, marked_mode, marked_faults, marked_seed = _read_marker(marker) if marker else (None, None, None, None)
     name = marked_name or _tape_name(request.node.nodeid)
     mode = request.config.getoption("--tapedeck-mode") or marked_mode or default_mode()
-    session = tapedeck.session(name, mode)
+    faults = marked_faults or request.config.getoption("--tapedeck-faults")
+    seed = request.config.getoption("--tapedeck-seed")
+    session = tapedeck.session(name, mode, faults, marked_seed if seed is None else seed)
+    if session.faults:
+        # Shown with a failure, so that a test that only fails on some days can be run again as it was.
+        scenario = f" ({session.faults['scenario']})" if session.faults.get("scenario") else ""
+        request.node.add_report_section("setup", "tapedeck", f"Faults were injected{scenario} with seed {session.faults['seed']}. Repeat them with --tapedeck-seed={session.faults['seed']}")
     yield session
     session.finish(not request.node.stash.get(_failed, False))
 

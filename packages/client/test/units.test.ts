@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { money } from '../src/money.ts';
-import { checkTape, defaultMode, diffJson, diffWords, parseTape, readRequest, readResponse, type Call, type Tape } from '../src/index.ts';
+import { checkTape, defaultMode, describeResilience, diffJson, diffWords, faultPlan, parseTape, readRequest, readResponse, repeatHint, type Call, type Resilience, type Tape } from '../src/index.ts';
 
 const call = (over: Partial<Call> = {}): Call => ({ key: 'k', at: '2026-01-01T00:00:00Z', provider: 'anthropic', request: { method: 'POST', path: '/v1/messages', body: {} }, response: { status: 200, contentType: 'application/json', chunks: [] }, ...over });
 const stream = (...events: object[]) => ({ status: 200, contentType: 'text/event-stream', chunks: events.map((e, i) => ({ atMs: i * 10, text: `data: ${JSON.stringify(e)}\n\n` })) });
@@ -74,6 +74,25 @@ test('refuses files that are not tapes, and unknown modes', () => {
   assert.equal(defaultMode({ CI: 'true' }), 'replay');
   assert.equal(defaultMode({}), 'auto');
   assert.throws(() => defaultMode({ TAPEDECK_MODE: 'reply' }), /Use auto/);
+});
+
+test('fault plans take their seed from the test, then from the environment', () => {
+  assert.deepEqual(faultPlan('bad-day', {}), { scenario: 'bad-day' });
+  assert.deepEqual(faultPlan('bad-day', { TAPEDECK_SEED: '12' }), { scenario: 'bad-day', seed: 12 });
+  assert.deepEqual(faultPlan({ rules: [{ fault: 'cut' }], seed: 0 }, { TAPEDECK_SEED: '12' }), { rules: [{ fault: 'cut' }], seed: 0 });
+  for (const bad of ['soon', '-1', '1.5', '1e99']) assert.throws(() => faultPlan('bad-day', { TAPEDECK_SEED: bad }), /TAPEDECK_SEED is ".*"\. Use a whole number from 0 up\./);
+  assert.equal(repeatHint({ scenario: 'bad-day', seed: 7 }), 'Tapedeck injected faults (bad-day) with seed 7. Set TAPEDECK_SEED=7 to get the same ones again.');
+  assert.equal(repeatHint({ seed: 7 }), 'Tapedeck injected faults with seed 7. Set TAPEDECK_SEED=7 to get the same ones again.');
+});
+
+test('a run with faults is told in a sentence or two', () => {
+  const run = (over: Partial<Resilience>): Resilience => ({ run: 'r', tape: 't', seed: 1, finished: true, calls: 5, injected: 0, recovered: 0, waited: 0, gaveUp: 0, pending: 0, retries: 0, waitedMs: 0, faulted: [], ...over });
+  const faulted = (n: number) => Array.from({ length: n }, (_, i) => ({ call: i + 1, fault: 'rate_limit' as const, outcome: 'recovered' as const, waitedMs: 0, attempts: [] }));
+  assert.equal(describeResilience(run({})), 'No faults were injected into the 5 replayed calls.');
+  assert.equal(describeResilience(run({ calls: 0 })), 'No calls were replayed, so no faults were injected.');
+  assert.equal(describeResilience(run({ injected: 3, recovered: 2, retries: 3, waitedMs: 2040, faulted: faulted(2) })), '3 faults injected into 2 of 5 calls. The app recovered them all with 3 retries and 2.0 s of waiting.');
+  assert.equal(describeResilience(run({ calls: 1, injected: 1, recovered: 1, retries: 1, waitedMs: 999.6, faulted: faulted(1) })), '1 fault injected into 1 of 1 call. The app recovered it with 1 retry and 1.0 s of waiting.');
+  assert.equal(describeResilience(run({ injected: 6, recovered: 1, waited: 1, gaveUp: 1, pending: 1, retries: 4, waitedMs: 120, faulted: faulted(4) })), '6 faults injected into 4 of 5 calls. The app recovered 1 call with 4 retries and 120 ms of waiting. It sat through 1 slow response. It gave up on 1 call. 1 call has no answer yet.');
 });
 
 test('command line: check, show and diff', async () => {

@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
-import { Tapedeck, parseTape, readResponse, type Options, type Session } from '../src/index.ts';
+import { Tapedeck, describeResilience, parseTape, readResponse, type Options, type Session } from '../src/index.ts';
 import { fakeProvider } from './provider.ts';
 
 const root = path.resolve(import.meta.dirname, '../../..');
@@ -107,4 +107,63 @@ test('a missing or broken proxy gives a useful error', async () => {
   await assert.rejects(deck.session('a', 'auto'), /is not answering\. It may have stopped/);
   // A limit worked out from a setting that is missing must not turn into no limit at all.
   await assert.rejects(Tapedeck.start({ binary, budgetUsd: Number(undefined) }), /--budget and --speed need ordinary numbers/);
+});
+
+test('the Anthropic library rides out an injected rate limit, and waits as long as it is told', async (t) => {
+  const { provider, deck } = await setup(t);
+  const ask = async (s: Session): Promise<string> => { const m = await claude(s).messages.create(question); return m.content[0]!.type === 'text' ? m.content[0]!.text : ''; };
+  assert.equal(await deck.withTape('q', ask, { mode: 'auto' }), 'Answer 1');
+  const report = await deck.withTape('q', async (s) => {
+    assert.equal(s.faults?.seed, 21);
+    assert.equal(await ask(s), 'Answer 1');
+    return await s.resilience();
+  }, { mode: 'replay', faults: { seed: 21, rules: [{ call: 1, fault: 'rate_limit', retryAfter: 1 }] } });
+  assert.deepEqual([report.injected, report.recovered, report.retries, report.gaveUp], [1, 1, 1, 0]);
+  assert.deepEqual(report.faulted[0]!.attempts.map((a) => a.http), [429, 200]);
+  assert.ok(report.waitedMs >= 950 && report.waitedMs < 3000, `the library waited ${report.waitedMs} ms after Retry-After: 1`);
+  assert.match(describeResilience(report), /^1 fault injected into 1 of 1 call\. The app recovered it with 1 retry and 1\.\d s of waiting\.$/);
+  assert.equal(provider.calls(), 1);
+});
+
+test('injected errors are the ones the official libraries know', async (t) => {
+  const { provider, deck } = await setup(t);
+  const chat = { model: 'some-model', messages: [{ role: 'user' as const, content: 'Hi' }] };
+  await deck.withTape('q', async (s) => {
+    await claude(s).messages.create(question);
+    await new OpenAI({ apiKey: 'k', baseURL: s.url('openai') }).chat.completions.create(chat);
+  }, { mode: 'auto' });
+
+  const overloaded = await deck.withTape('q', (s) => new Anthropic({ apiKey: 'k', baseURL: s.url('anthropic'), maxRetries: 0 }).messages.create(question).then(() => null, (e: unknown) => e), { mode: 'replay', faults: 'overloaded' });
+  assert.ok(overloaded instanceof Anthropic.InternalServerError);
+  assert.equal(overloaded.status, 529);
+  assert.deepEqual((overloaded.error as { error: object }).error, { type: 'overloaded_error', message: 'Overloaded' });
+  assert.match(overloaded.requestID ?? '', /^req_/);
+
+  const limited = await deck.withTape('q', (s) => new OpenAI({ apiKey: 'k', baseURL: s.url('openai'), maxRetries: 0 }).chat.completions.create(chat).then(() => null, (e: unknown) => e), { mode: 'replay', faults: 'rate-limit' });
+  assert.ok(limited instanceof OpenAI.RateLimitError);
+  assert.deepEqual([limited.status, limited.code, limited.type, limited.headers.get('retry-after')], [429, 'rate_limit_exceeded', 'requests', '1']);
+
+  // An outage that outlasts the library's retries: the test fails, and says how to get the same faults again.
+  await assert.rejects(
+    deck.withTape('q', (s) => new Anthropic({ apiKey: 'k', baseURL: s.url('anthropic'), maxRetries: 1 }).messages.create(question), { mode: 'replay', faults: { scenario: 'outage', seed: 4 } }),
+    (e: Error) => e instanceof Anthropic.InternalServerError && /Tapedeck injected faults \(outage\) with seed 4\. Set TAPEDECK_SEED=4 to get the same ones again\.$/.test(e.message),
+  );
+  await assert.rejects(deck.session('q', 'replay', 'rainy-day' as never), /unknown fault scenario "rainy-day": use rate-limit, overloaded, outage/);
+  assert.equal(provider.calls(), 2);
+});
+
+test('a stream that is cut off fails in the app, and trying again gets all of it', async (t) => {
+  const { provider, deck } = await setup(t);
+  const ask = (s: Session) => claude(s).messages.stream(question).finalMessage();
+  const whole = await deck.withTape('weather', ask, { mode: 'auto' });
+  const session = await deck.session('weather', 'replay', { scenario: 'cut-stream', seed: 3 });
+  await assert.rejects(ask(session));
+  assert.deepEqual(await ask(session), whole);
+  const { faults } = await session.finish(true);
+  assert.deepEqual([faults!.injected, faults!.recovered, faults!.finished], [1, 1, true]);
+  assert.match(faults!.faulted[0]!.attempts[0]!.note ?? '', /^connection cut after \d+ of \d+ pieces$/);
+  const again = await deck.session('weather', 'replay', { scenario: 'cut-stream', seed: 3 });
+  await assert.rejects(ask(again));
+  assert.equal((await again.resilience()).faulted[0]!.attempts[0]!.note, faults!.faulted[0]!.attempts[0]!.note, 'the same seed cuts at the same place');
+  assert.equal(provider.calls(), 1);
 });

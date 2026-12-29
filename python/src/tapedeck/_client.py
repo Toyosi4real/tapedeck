@@ -9,6 +9,7 @@ import urllib.request
 from typing import Any, Mapping, Sequence
 
 MODES = ("auto", "replay", "record", "pass")
+SCENARIOS = ("rate-limit", "overloaded", "outage", "slow-start", "stalled-stream", "cut-stream", "bad-day")
 
 # The proxy is on this computer, so proxy settings meant for the internet must not apply.
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -26,16 +27,34 @@ def default_mode(env: Mapping[str, str] = os.environ) -> str:
     return mode
 
 
+def fault_plan(faults: "str | Mapping[str, Any]", seed: int | None = None, env: Mapping[str, str] = os.environ) -> dict[str, Any]:
+    """The plan to send to the proxy. `$TAPEDECK_SEED` is used when the test did not choose a seed."""
+    plan = {"scenario": faults} if isinstance(faults, str) else dict(faults)
+    if seed is not None:
+        plan["seed"] = seed
+    if "seed" not in plan and env.get("TAPEDECK_SEED"):
+        try:
+            plan["seed"] = int(env["TAPEDECK_SEED"])
+        except ValueError:
+            raise TapedeckError(f"TAPEDECK_SEED is {env['TAPEDECK_SEED']!r}. Use a whole number from 0 up.") from None
+    return plan
+
+
 class Session:
     """One use of a tape, usually by one test."""
 
-    def __init__(self, deck: "Tapedeck", tape: str, mode: str) -> None:
+    def __init__(self, deck: "Tapedeck", tape: str, mode: str, faults: "str | Mapping[str, Any] | None" = None, seed: int | None = None) -> None:
         self.tape = tape
         self.mode = mode
         self._deck = deck
-        answer = deck._post("sessions", {"tape": tape, "mode": mode})
+        body: dict[str, Any] = {"tape": tape, "mode": mode}
+        if faults:
+            body["faults"] = fault_plan(faults, seed)
+        answer = deck._post("sessions", body)
         self._id = answer["id"]
         self._urls = answer["urls"]
+        #: The faults of this session and the seed that decides them, or None.
+        self.faults: dict[str, Any] | None = answer.get("faults")
 
     def url(self, provider: str) -> str:
         """Address to give the provider's library, as in `Anthropic(base_url=tape.url("anthropic"))`."""
@@ -45,7 +64,11 @@ class Session:
             raise TapedeckError(f"Tapedeck has no provider called {provider!r}. It knows {', '.join(sorted(self._urls))}.") from None
         return url + "/v1" if provider == "openai" else url
 
-    def finish(self, ok: bool) -> dict[str, int]:
+    def resilience(self) -> dict[str, Any]:
+        """How the app has coped with the faults so far: what was injected, and whether it retried, waited or gave up."""
+        return self._deck._get(f"sessions/{self._id}/faults")
+
+    def finish(self, ok: bool) -> dict[str, Any]:
         """End the session. In record mode the new tape is only saved when `ok` is true."""
         return self._deck._post(f"sessions/{self._id}/finish", {"ok": ok})
 
@@ -79,8 +102,13 @@ class Tapedeck:
             raise TapedeckError(message or "The Tapedeck proxy did not start")
         self.url: str = json.loads(line)["url"]
 
+    def _get(self, path: str) -> Any:
+        return self._send(urllib.request.Request(f"{self.url}/_tapedeck/{path}"))
+
     def _post(self, path: str, body: Mapping[str, Any]) -> Any:
-        request = urllib.request.Request(f"{self.url}/_tapedeck/{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        return self._send(urllib.request.Request(f"{self.url}/_tapedeck/{path}", json.dumps(body).encode(), {"Content-Type": "application/json"}))
+
+    def _send(self, request: urllib.request.Request) -> Any:
         try:
             with _opener.open(request, timeout=30) as response:
                 return json.load(response)
@@ -94,8 +122,9 @@ class Tapedeck:
         except OSError as error:
             raise TapedeckError(f"The Tapedeck proxy at {self.url} is not answering. It may have stopped. ({error})") from None
 
-    def session(self, tape: str, mode: str | None = None) -> Session:
-        return Session(self, tape, mode or default_mode())
+    def session(self, tape: str, mode: str | None = None, faults: "str | Mapping[str, Any] | None" = None, seed: int | None = None) -> Session:
+        """Open a tape. `faults` makes replayed calls fail the way providers do: the name of a scenario, or a plan with rules."""
+        return Session(self, tape, mode or default_mode(), faults, seed)
 
     def close(self) -> None:
         for pipe in (self._process.stdin, self._process.stdout):

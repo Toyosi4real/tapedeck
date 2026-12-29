@@ -1,9 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { faultPlan, repeatHint, type Faults, type Resilience } from './faults.ts';
 
 export * from './tape.ts';
 export * from './transcript.ts';
 export * from './diff.ts';
+export * from './faults.ts';
 export { checkTape, type Problem } from './check.ts';
 
 /** auto: replay what is on the tape, record the rest. replay: never call out. record: replace the tape. pass: no tapes. */
@@ -29,8 +31,23 @@ export interface Options {
 export interface Session {
   /** Address to give the provider's library, for example `new Anthropic({ baseURL: session.url('anthropic') })`. */
   url(provider: string): string;
-  /** Ends the session. In record mode the new tape is only saved when `ok` is true. */
-  finish(ok: boolean): Promise<{ calls: number; unused: number }>;
+  /** Ends the session. In record mode the new tape is only saved when `ok` is true. `faults` is there when the session had faults. */
+  finish(ok: boolean): Promise<{ calls: number; unused: number; faults?: Resilience }>;
+  /** How the app has coped with the faults so far: what was injected, and whether it retried, waited or gave up. */
+  resilience(): Promise<Resilience>;
+  /** The faults of this session and the seed that decides them, if it has any. */
+  readonly faults?: { scenario?: string; seed: number };
+}
+
+export interface TapeOptions {
+  mode?: Mode;
+  /** Fail if a recording on the tape was never asked for. */
+  allRecordingsUsed?: boolean;
+  /**
+   * Make replayed calls fail the way providers do, to test how the app copes. Only calls that are
+   * answered from tape get a fault, so this never reaches a provider and costs nothing.
+   */
+  faults?: Faults;
 }
 
 export const defaultMode = (env: NodeJS.ProcessEnv = process.env): Mode => {
@@ -81,9 +98,19 @@ export class Tapedeck {
     return data;
   }
 
-  async session(tape: string, mode: Mode = defaultMode()): Promise<Session> {
-    const { id, urls } = await this.#post<{ id: string; urls: Record<string, string> }>('sessions', { tape, mode });
+  async #get<T>(path: string): Promise<T> {
+    const response = await fetch(`${this.url}/_tapedeck/${path}`)
+      .catch((cause: unknown) => { throw new Error(`The Tapedeck proxy at ${this.url} is not answering. It may have stopped.`, { cause }); });
+    const data = await response.json().catch(() => ({})) as T & { error?: { message: string } };
+    if (!response.ok) throw new Error(data.error?.message ?? `Tapedeck answered with HTTP ${response.status}`);
+    return data;
+  }
+
+  async session(tape: string, mode: Mode = defaultMode(), faults?: Faults): Promise<Session> {
+    const { id, urls, faults: plan } = await this.#post<{ id: string; urls: Record<string, string>; faults?: { scenario?: string; seed: number } }>('sessions', { tape, mode, ...(faults ? { faults: faultPlan(faults) } : {}) });
     return {
+      faults: plan,
+      resilience: () => this.#get(`sessions/${id}/faults`),
       url: (provider) => {
         const url = urls[provider];
         if (!url) throw new Error(`Tapedeck has no provider called "${provider}". It knows ${Object.keys(urls).join(', ')}.`);
@@ -98,11 +125,15 @@ export class Tapedeck {
    * Runs a function against a tape, usually one test. If it throws, a new recording is thrown
    * away and the old tape stays.
    */
-  async withTape<T>(tape: string, run: (session: Session) => Promise<T>, options: { mode?: Mode; allRecordingsUsed?: boolean } = {}): Promise<T> {
-    const session = await this.session(tape, options.mode);
+  async withTape<T>(tape: string, run: (session: Session) => Promise<T>, options: TapeOptions = {}): Promise<T> {
+    const session = await this.session(tape, options.mode, options.faults);
     let result: T;
     try { result = await run(session); } catch (error) {
       await session.finish(false).catch(() => { /* the first error matters more */ });
+      // Without the seed, a test that only fails on some days could not be run again as it was.
+      if (session.faults && error instanceof Error && !error.message.includes('TAPEDECK_SEED=')) {
+        try { error.message += `\n${repeatHint(session.faults)}`; } catch { /* some errors cannot be changed */ }
+      }
       throw error;
     }
     const { unused } = await session.finish(true);
