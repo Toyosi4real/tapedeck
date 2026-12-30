@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { money } from '../src/money.ts';
-import { alignCalls, checkTape, defaultMode, describeResilience, diffJson, diffWords, faultPlan, outcomeText, parseTape, readRequest, readResponse, repeatHint, type Call, type Resilience, type Tape } from '../src/index.ts';
+import { alignCalls, checkTape, defaultMode, describeResilience, diffJson, diffWords, faultPlan, outcomeText, parseTape, readRequest, readResponse, repeatHint, type Call, type Json, type Resilience, type Tape } from '../src/index.ts';
 
 const call = (over: Partial<Call> = {}): Call => ({ key: 'k', at: '2026-01-01T00:00:00Z', provider: 'anthropic', request: { method: 'POST', path: '/v1/messages', body: {} }, response: { status: 200, contentType: 'application/json', chunks: [] }, ...over });
 const stream = (...events: object[]) => ({ status: 200, contentType: 'text/event-stream', chunks: events.map((e, i) => ({ atMs: i * 10, text: `data: ${JSON.stringify(e)}\n\n` })) });
@@ -50,6 +50,35 @@ test('reads refusals, reasoning and unfinished answers from OpenAI', () => {
   const failed = readResponse(stream({ type: 'response.failed', response: { status: 'failed', error: { code: 'server_error', message: 'The model failed.' } } }));
   assert.deepEqual([failed.stopReason, failed.error], ['failed', 'The model failed.']);
   assert.equal(whole({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] }).stopReason, 'max_output_tokens');
+});
+
+test('reads tools that the provider runs itself', () => {
+  const search = { type: 'web_search_tool_result', tool_use_id: 't', content: [{ type: 'web_search_result', title: 'Orleans', url: 'https://example.com/o', encrypted_content: 'x' }, { type: 'web_search_result', title: 'Weather', url: 'https://example.com/w' }] };
+  const found = { kind: 'tool_result', name: 'web_search', text: 'Orleans\nhttps://example.com/o\n\nWeather\nhttps://example.com/w' };
+  const start = (index: number, content_block: object) => ({ type: 'content_block_start', index, content_block });
+  assert.deepEqual(readResponse(stream(
+    start(0, { type: 'mcp_tool_use', name: 'find', input: {} }), { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"a":1}' } }, start(1, search),
+  )).turn.parts, [{ kind: 'tool_call', name: 'find', text: '{\n  "a": 1\n}' }, found]);
+  const asked = readRequest({ method: 'POST', path: '/', body: { messages: [{ role: 'assistant', content: [{ type: 'code_execution_tool_result', content: { type: 'code_execution_result', stdout: 'hi', return_code: 0 } }, { type: 'web_search_tool_result', content: { type: 'web_search_tool_result_error', error_code: 'too_many_requests' } }] }] } });
+  assert.deepEqual(asked.turns[0]!.parts.map((p) => p.text), ['{\n  "stdout": "hi",\n  "return_code": 0\n}', '{\n  "error_code": "too_many_requests"\n}']);
+
+  const items = [
+    { type: 'web_search_call', id: 'ws_1', status: 'completed', action: { type: 'search', query: 'weather' } },
+    { type: 'mcp_call', id: 'mcp_1', name: 'find', arguments: '{"a":1}', output: 'two', error: null },
+    { type: 'custom_tool_call', name: 'patch', input: 'line one' },
+  ];
+  const parts = [
+    { kind: 'tool_call', name: 'web_search', text: '{\n  "action": {\n    "type": "search",\n    "query": "weather"\n  }\n}' },
+    { kind: 'tool_call', name: 'find', text: '{\n  "a": 1\n}' }, { kind: 'tool_result', text: 'two' },
+    { kind: 'tool_call', name: 'patch', text: 'line one' },
+  ];
+  assert.deepEqual(readResponse({ status: 200, contentType: 'application/json', chunks: [{ atMs: 0, text: JSON.stringify({ output: items }) }] }).turn.parts, parts);
+  assert.deepEqual(readResponse(stream(...items.flatMap((item, output_index) => [{ type: 'response.output_item.added', output_index, item: { ...item, action: null } }, { type: 'response.output_item.done', output_index, item }]))).turn.parts, parts);
+  assert.deepEqual(readRequest({ method: 'POST', path: '/', body: { input: [items[0] as unknown as Json, { type: 'custom_tool_call_output', output: [{ type: 'input_text', text: 'done' }] }] } }).turns, [{ role: 'assistant', parts: [parts[0]] }, { role: 'tool', parts: [{ kind: 'tool_result', text: 'done' }] }]);
+  // Pictures would bury everything else in the conversation.
+  const picture = `data:image/png;base64,${'A'.repeat(5000)}`;
+  const drawn = readRequest({ method: 'POST', path: '/', body: { input: [{ type: 'image_generation_call', id: 'ig_1', result: 'A'.repeat(5000) }, { type: 'computer_call_output', output: { type: 'computer_screenshot', image_url: picture } }, { type: 'shell_call_output', output: [{ stdout: 'ok' }] }, { type: 'function_call_output', output: 'plain' }] } });
+  assert.deepEqual(drawn.turns.map((t) => t.parts[0]!.text), ['{}', '{\n  "type": "computer_screenshot",\n  "image_url": "(image/png, 5022 characters)"\n}', '[\n  {\n    "stdout": "ok"\n  }\n]', 'plain']);
 });
 
 test('an answer that is only an error still has something to compare', () => {

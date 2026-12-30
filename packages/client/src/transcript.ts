@@ -24,26 +24,60 @@ function part(block: Json): Part {
     case 'refusal': return { kind: 'text', text: str(block.refusal) };
     case 'thinking': return { kind: 'thinking', text: str(block.thinking) || '(hidden by the provider)' };
     case 'redacted_thinking': return { kind: 'thinking', text: '(hidden by the provider)' };
-    case 'tool_use': case 'server_tool_use': return { kind: 'tool_call', name: str(block.name), text: pretty(block.input) };
-    case 'tool_result': return { kind: 'tool_result', text: content(block.content).map((p) => p.text).join('\n') };
-    default: return { kind: 'other', name: str(block.type), text: `(${str(block.type) || 'unknown'} content)` };
+    case 'tool_use': case 'server_tool_use': case 'mcp_tool_use': return { kind: 'tool_call', name: str(block.name), text: pretty(block.input) };
+    case 'tool_result': return { kind: 'tool_result', text: resultText(block.content) };
+    default:
+      // Tools the provider runs itself, such as web_search_tool_result.
+      if (str(block.type).endsWith('_tool_result')) return { kind: 'tool_result', name: str(block.type).slice(0, -'_tool_result'.length), text: resultText(block.content) };
+      return { kind: 'other', name: str(block.type), text: `(${str(block.type) || 'unknown'} content)` };
   }
 }
 const content = (v: Json | undefined): Part[] => (typeof v === 'string' ? (v ? [{ kind: 'text', text: v }] : []) : list(v).map(part));
+
+/** What a tool gave back: text, or search results, or fields such as the output and the exit code of a program. */
+const resultText = (v: Json | undefined): string => {
+  if (isObject(v)) return fields(v, ['type']);
+  return list(v).some((r) => isObject(r) && typeof r.url === 'string')
+    ? list(v).map((r) => (isObject(r) ? [str(r.title), str(r.url)].filter(Boolean).join('\n') : str(r))).join('\n\n')
+    : content(v).map((p) => p.text).join('\n');
+};
+/** The fields of something the transcript has no shape for. Pictures inside it are only named, since they run to megabytes. */
+const fields = (v: Json, leaveOut: string[] = []): string =>
+  JSON.stringify(v, (key, value: unknown) => {
+    if (leaveOut.includes(key) || value === null) return undefined;
+    return typeof value === 'string' && value.startsWith('data:') ? `(${value.slice(5, value.search(/[;,]/))}, ${value.length} characters)` : value;
+  }, 2);
+
+/** What went back to the model from a tool that the app ran for OpenAI. */
+const outputText = (v: Json | undefined): string => {
+  if (typeof v === 'string' || v === undefined || v === null) return str(v);
+  return Array.isArray(v) && v.every((b) => isObject(b) && str(b.type).startsWith('input_')) ? resultText(v) : fields(v);
+};
 
 const toolCalls = (v: Json | undefined): Part[] => list(v).filter(isObject).map((call) => {
   const f = isObject(call.function) ? call.function : {};
   return { kind: 'tool_call', name: str(f.name), text: pretty(f.arguments) };
 });
 
+// The last one is a whole picture, made by image_generation_call.
+const ABOUT_THE_ITEM = new Set(['id', 'call_id', 'type', 'status', 'result']);
+
 /** Items of the OpenAI Responses format: messages, function calls and their results. */
 function item(v: Json): Turn | null {
   if (!isObject(v)) return null;
   switch (v.type) {
     case 'function_call': return { role: 'assistant', parts: [{ kind: 'tool_call', name: str(v.name), text: pretty(v.arguments) }] };
-    case 'function_call_output': return { role: 'tool', parts: [{ kind: 'tool_result', text: str(v.output) }] };
+    case 'custom_tool_call': return { role: 'assistant', parts: [{ kind: 'tool_call', name: str(v.name), text: str(v.input) }] };
+    case 'mcp_call': {
+      const result = str(v.output) || str(v.error);
+      return { role: 'assistant', parts: [{ kind: 'tool_call', name: str(v.name), text: pretty(v.arguments) }, ...(result ? [{ kind: 'tool_result' as const, text: result }] : [])] };
+    }
     case 'reasoning': return { role: 'assistant', parts: list(v.summary).map((s) => ({ kind: 'thinking', text: isObject(s) ? str(s.text) : '' })) };
-    default: return { role: str(v.role) || 'assistant', parts: content(v.content) };
+    default:
+      // Tools the provider runs itself, such as web_search_call. Each has fields of its own.
+      if (str(v.type).endsWith('_call')) return { role: 'assistant', parts: [{ kind: 'tool_call', name: str(v.type).slice(0, -'_call'.length), text: fields(Object.fromEntries(Object.entries(v).filter(([key]) => !ABOUT_THE_ITEM.has(key)))) }] };
+      if (str(v.type).endsWith('_call_output')) return { role: 'tool', parts: [{ kind: 'tool_result', text: outputText(v.output) }] };
+      return { role: str(v.role) || 'assistant', parts: content(v.content) };
   }
 }
 
@@ -112,7 +146,7 @@ function readStream(text: string): Answer {
     if (e.type === 'content_block_start' && isObject(e.content_block)) {
       const b = e.content_block;
       const p = part(b);
-      const empty = b.type === 'thinking' || b.type === 'tool_use' || b.type === 'server_tool_use';
+      const empty = b.type === 'thinking' || b.type === 'tool_use' || b.type === 'server_tool_use' || b.type === 'mcp_tool_use';
       blocks.set(`b${str(e.index)}`, empty ? { ...p, text: '' } : p);
     } else if (e.type === 'content_block_delta' && isObject(e.delta)) {
       const d = e.delta;
@@ -125,6 +159,9 @@ function readStream(text: string): Answer {
       grow(`o${str(e.output_index)}.${str(e.content_index)}`, 'text', str(e.delta));
     } else if (e.type === 'response.output_item.added' && isObject(e.item) && e.item.type === 'function_call') {
       grow(`o${str(e.output_index)}`, 'tool_call', '', str(e.item.name));
+    } else if (e.type === 'response.output_item.done' && isObject(e.item) && str(e.item.type).endsWith('_call') && e.item.type !== 'function_call') {
+      // Complete only here: what a tool of the provider was asked is not in the pieces before.
+      item(e.item)?.parts.forEach((p, n) => blocks.set(`o${str(e.output_index)}.c${n}`, p));
     } else if (e.type === 'response.function_call_arguments.delta') {
       grow(`o${str(e.output_index)}`, 'tool_call', str(e.delta));
     } else if (e.type === 'response.refusal.delta') {
