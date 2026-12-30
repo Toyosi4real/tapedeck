@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -128,6 +129,8 @@ var nameRule = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][
 type Library struct {
 	dir string
 	mu  sync.Mutex
+	// recorded holds the tapes that were recorded afresh since the library was opened.
+	recorded map[string]bool
 }
 
 func NewLibrary(dir string) *Library { return &Library{dir: dir} }
@@ -204,11 +207,33 @@ func (l *Library) Append(name string, call *Call) error {
 	return l.save(name, t)
 }
 
-// Replace swaps the whole tape for a new recording.
-func (l *Library) Replace(name string, calls []*Call) error {
+// Record puts a new recording on a tape. The first one since this library was opened replaces
+// the whole tape, so recordings nobody asks for any more are dropped. Tests can share a tape,
+// though, and each of them records in a session of its own: a later recording only replaces
+// the calls it made again, and keeps those the other tests left there.
+func (l *Library) Record(name string, calls []*Call) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.save(name, &Tape{Version: Version, Calls: calls})
+	if l.recorded[name] {
+		t, err := l.load(name)
+		if err != nil {
+			return err
+		}
+		again := map[string]bool{}
+		for _, c := range calls {
+			again[c.Key] = true
+		}
+		kept := slices.DeleteFunc(t.Calls, func(c *Call) bool { return again[c.Key] })
+		calls = append(kept, calls...)
+	}
+	if err := l.save(name, &Tape{Version: Version, Calls: calls}); err != nil {
+		return err
+	}
+	if l.recorded == nil {
+		l.recorded = map[string]bool{}
+	}
+	l.recorded[name] = true
+	return nil
 }
 
 // save writes to a temporary file first, so a crash leaves either the old tape or the new one.

@@ -217,6 +217,32 @@ func TestFailedTestKeepsTheOldTape(t *testing.T) {
 	}
 }
 
+func TestTestsThatShareATapeCanRecordItTogether(t *testing.T) {
+	r := setup(t, counter(), nil)
+	// Left over from an earlier run, and no longer asked for by any test.
+	path, done := r.session("shared", Auto)
+	r.post(path, `{"q":"stale"}`)
+	done(true)
+	for _, q := range []string{"one", "two", "one"} {
+		path, done = r.session("shared", Record)
+		r.post(path, fmt.Sprintf(`{"q":%q}`, q))
+		done(true)
+	}
+	path, done = r.session("shared", ReplayOnly)
+	// The second test's recording must not wipe the first's, and recording "one" again replaces its answer.
+	for q, want := range map[string]string{"two": "answer 3", "one": "answer 4"} {
+		if status, got := r.post(path, fmt.Sprintf(`{"q":%q}`, q)); status != 200 || got != want {
+			t.Fatalf("%s: got %d %s, want %s", q, status, got, want)
+		}
+	}
+	if status, _ := r.post(path, `{"q":"stale"}`); status != 422 {
+		t.Fatal("recording did not replace what was on the tape before")
+	}
+	if sum := done(true); sum != (summary{Calls: 2}) {
+		t.Fatalf("%+v", sum)
+	}
+}
+
 func TestErrorsThatAreNotTheAppsFaultAreNotRecorded(t *testing.T) {
 	status := 529
 	r := setup(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }, nil)

@@ -145,7 +145,7 @@ func (s *session) finish(ok bool, lib *tape.Library) (summary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.mode == Record && ok && len(s.calls) > 0 {
-		if err := lib.Replace(s.tape, s.calls); err != nil {
+		if err := lib.Record(s.tape, s.calls); err != nil {
 			return summary{}, err
 		}
 	}

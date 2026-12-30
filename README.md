@@ -104,6 +104,8 @@ def test_greets(tape):
     ...
 ```
 
+In `record` mode the first test of a run that uses a shared tape replaces it, and the tests after it add their calls to the new recording.
+
 **When the app stops making a call**, its recording stays on the tape and nothing says so. Ask for a failure instead with `{ allRecordingsUsed: true }` as the third argument of `withTape`, or with `all_used=True` in the marker:
 
 ```python
