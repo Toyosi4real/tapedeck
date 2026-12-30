@@ -31,6 +31,7 @@ export interface Recording {
   id?: number;
   title: string;
   model: string;
+  provider: string;
   /** Where the answer came from. Recordings read from a tape have none: they are the tape. */
   source?: 'live' | 'replay';
   tape: string;
@@ -61,7 +62,7 @@ export const api = {
   call: async (id: number): Promise<Recording> => {
     const d = await get<Entry & { request: TapeRequest; response: TapeResponse }>(`calls/${id}`);
     const timing = d.status === 'running' ? {} : { firstMs: d.response.chunks.length ? d.firstMs : undefined, durationMs: d.durationMs };
-    return { id, title: `Call ${id}`, model: d.model, source: d.source, tape: d.tape, at: d.at, ...timing, request: d.request, response: d.response, usage: d.usage, costUsd: d.costUsd, error: d.error ?? null };
+    return { id, title: `Call ${id}`, model: d.model, provider: d.provider, source: d.source, tape: d.tape, at: d.at, ...timing, request: d.request, response: d.response, usage: d.usage, costUsd: d.costUsd, error: d.error ?? null };
   },
 };
 

@@ -12,7 +12,7 @@ Tapedeck is a small proxy between your app and the provider. Your app keeps usin
 - **A failed test never replaces a good tape.** New recordings are only kept if the test passes.
 - **Bad days can be rehearsed.** A replay can answer with a rate limit, an overload, a slow start, a silence or a cut-off stream, and you see whether your app retried, waited or gave up. It costs nothing and repeats exactly.
 - **Tapes are readable JSON.** They can be reviewed and compared like code.
-- **The dashboard shows each call.** Read the conversation, play back the stream, and compare any two calls word by word.
+- **The dashboard shows each call.** Read the conversation, play back the stream, compare any two calls word by word, or copy one as a `curl` command.
 
 ![Two calls compared: both streams on one clock, then what changed in the prompt](docs/compare.jpg)
 

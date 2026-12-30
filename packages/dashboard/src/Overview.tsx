@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Resilience } from '../../client/src/faults.ts';
 import type { Entry, ProxyState } from './api.ts';
+import { CopyButton } from './Copy.tsx';
 import { Reels } from './Deck.tsx';
 import { money, ms } from './format.ts';
 import { Rehearsals } from './Rehearsal.tsx';
@@ -60,13 +61,12 @@ const Welcome = ({ mode }: { mode: string }) => (
 );
 
 function Connect() {
-  const [copied, setCopied] = useState('');
   const lines = [['ANTHROPIC_BASE_URL', `${location.origin}/anthropic`], ['OPENAI_BASE_URL', `${location.origin}/openai/v1`]] as const;
   return (
     <section className="connect">
       <h3>Connect an app</h3>
       {lines.map(([name, url]) => (
-        <div key={name}><code><b>{name}</b>={url}</code><button onClick={() => navigator.clipboard.writeText(`${name}=${url}`).then(() => setCopied(name))}>{copied === name ? 'Copied' : 'Copy'}</button></div>
+        <div key={name}><code><b>{name}</b>={url}</code><CopyButton text={`${name}=${url}`} label="Copy" /></div>
       ))}
     </section>
   );

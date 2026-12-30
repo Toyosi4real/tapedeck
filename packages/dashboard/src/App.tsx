@@ -7,7 +7,7 @@ import { Overview } from './Overview.tsx';
 import { faultLabel, Rehearsals, whatNext } from './Rehearsal.tsx';
 import { money, ms } from './format.ts';
 
-const fromTape = (call: Call, tape: string, title: string): Recording => ({ title, model: call.model ?? '', tape, at: call.at, firstMs: call.response.chunks[0]?.atMs, durationMs: call.response.chunks.at(-1)?.atMs, request: call.request, response: call.response, usage: call.usage ?? null, costUsd: call.costUsd ?? null, error: null });
+const fromTape = (call: Call, tape: string, title: string): Recording => ({ title, model: call.model ?? '', provider: call.provider, tape, at: call.at, firstMs: call.response.chunks[0]?.atMs, durationMs: call.response.chunks.at(-1)?.atMs, request: call.request, response: call.response, usage: call.usage ?? null, costUsd: call.costUsd ?? null, error: null });
 
 export function App() {
   const { calls, connected } = useCalls();

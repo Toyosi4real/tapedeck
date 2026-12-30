@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { readRequest, readResponse, type Part, type Turn } from '../../client/src/transcript.ts';
 import type { Resilience } from '../../client/src/faults.ts';
 import type { Recording } from './api.ts';
+import { CopyButton } from './Copy.tsx';
+import { curlFor } from './curl.ts';
 import { Deck } from './Deck.tsx';
 import { count, money, ms, when } from './format.ts';
 import { Attempts } from './Rehearsal.tsx';
@@ -12,6 +14,7 @@ export function Detail({ recording, running, pinned, onPin, runs, onSelect }: { 
   const [raw, setRaw] = useState(false);
   const conversation = useMemo(() => readRequest(request), [request]);
   const answer = useMemo(() => readResponse(response, at ?? Infinity), [response, at]);
+  const command = useMemo(() => curlFor(request, recording.provider, location.origin), [request, recording.provider]);
   // The run this call belongs to, if a fault was injected into it or into an attempt before it.
   const rehearsed = useMemo(() => {
     for (const run of runs) for (const call of run.faulted) if (call.attempts.some((a) => a.id === recording.id)) return { run, call };
@@ -52,7 +55,10 @@ export function Detail({ recording, running, pinned, onPin, runs, onSelect }: { 
 
       <section className="more">
         {conversation.tools.length > 0 && <p><strong>Tools offered</strong> {conversation.tools.join(', ')}</p>}
-        <button onClick={() => setRaw(!raw)} aria-expanded={raw}>{raw ? 'Hide raw data' : 'Show raw data'}</button>
+        <div className="actions">
+          <button onClick={() => setRaw(!raw)} aria-expanded={raw}>{raw ? 'Hide raw data' : 'Show raw data'}</button>
+          {command && <CopyButton text={command} label="Copy as curl" />}
+        </div>
         {raw && <><h3>{request.method} {request.path}</h3><pre>{JSON.stringify(request.body ?? null, null, 2)}</pre><h3>Response, HTTP {response.status}</h3><pre>{response.chunks.map((c) => c.text ?? `(${c.base64?.length ?? 0} characters of binary data)`).join('')}</pre></>}
       </section>
     </article>
