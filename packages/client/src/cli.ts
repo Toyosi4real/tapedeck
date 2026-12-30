@@ -29,7 +29,10 @@ async function check(target: string): Promise<number> {
   const files = (await existing(stat(target), target)).isDirectory() ? (await Array.fromAsync(glob('**/*.tape.json', { cwd: target }))).sort().map((f) => path.join(target, f)) : [target];
   let found = 0;
   for (const file of files) {
-    const problems = checkTape(await load(file));
+    // One tape that cannot be read is a problem like any other, and the rest are still checked.
+    const tape = await load(file).catch((error: Error) => error);
+    if (tape instanceof Error) { found++; print(`${styleText('red', 'problem')}  ${clean(tape.message)}`); continue; }
+    const problems = checkTape(tape);
     found += problems.length;
     for (const p of problems) print(`${styleText('red', 'problem')}  ${file}, call ${p.call}: ${clean(p.text)}`);
   }

@@ -141,5 +141,13 @@ test('command line: check, show and diff', async () => {
   assert.match(show.out, / {2}\$0\.00000042$/m, 'a tiny cost was rounded away');
   assert.ok(!show.out.includes('\u001b[31m'), 'terminal codes from a tape were printed');
   assert.match(diff.out, /\[-red-\]\{\+blue\+\} car/);
+  // A damaged tape is reported, and the tapes after it are still checked.
+  await fs.writeFile(path.join(dir, 'a-broken.tape.json'), '{"version":1,"calls":[');
+  await fs.writeFile(path.join(dir, 'c.tape.json'), JSON.stringify({ version: 1, calls: [call({ response: { status: 400, chunks: [] } })] }));
+  const damaged = await run('check', '.');
+  assert.equal(damaged.code, 1);
+  assert.match(damaged.out, /problem {2}a-broken\.tape\.json is not valid JSON\n/);
+  assert.match(damaged.out, /problem {2}c\.tape\.json, call 1: recorded an error \(HTTP 400\)\n4 tapes checked, 2 problems found\n$/);
+  assert.deepEqual([(await run('check', 'a-broken.tape.json')).code, (await run('show', 'a-broken.tape.json')).out], [1, 'a-broken.tape.json is not valid JSON\n']);
   await fs.rm(dir, { recursive: true });
 });
