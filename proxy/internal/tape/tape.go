@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -131,9 +132,19 @@ type Library struct {
 	mu  sync.Mutex
 	// recorded holds the tapes that were recorded afresh since the library was opened.
 	recorded map[string]bool
+	// written is each tape's file as this library last left it. While it is still that file, a
+	// call can be added to the end without reading the rest.
+	written map[string]os.FileInfo
 }
 
-func NewLibrary(dir string) *Library { return &Library{dir: dir} }
+func NewLibrary(dir string) *Library {
+	return &Library{dir: dir, recorded: map[string]bool{}, written: map[string]os.FileInfo{}}
+}
+
+// unchanged reports whether a file is still the one that was seen before.
+func unchanged(seen, now os.FileInfo) bool {
+	return seen != nil && now != nil && os.SameFile(seen, now) && seen.Size() == now.Size() && seen.ModTime().Equal(now.ModTime())
+}
 
 // Longer names would not fit in a file name on most systems once a folder is added.
 const maxName = 200
@@ -199,12 +210,58 @@ func (l *Library) load(name string) (*Tape, error) {
 func (l *Library) Append(name string, call *Call) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if done, err := l.extend(name, call); done || err != nil {
+		return err
+	}
 	t, err := l.load(name)
 	if err != nil {
 		return err
 	}
 	t.Calls = append(t.Calls, call)
 	return l.save(name, t)
+}
+
+// tail is how every saved tape with at least one call ends, after its last call.
+const tail = "\n  ]\n}\n"
+
+// extend adds a call to a tape this library wrote itself. Its text is copied as it is, because
+// reading and writing all of it as JSON for each new call makes a long recording very slow.
+// It reports false when the tape has to be read first.
+func (l *Library) extend(name string, call *Call) (bool, error) {
+	seen := l.written[name]
+	if seen == nil {
+		return false, nil
+	}
+	file, err := l.file(name)
+	if err != nil {
+		return false, err
+	}
+	old, err := os.Open(file)
+	if err != nil {
+		return false, nil
+	}
+	defer old.Close()
+	if now, err := old.Stat(); err != nil || !unchanged(seen, now) {
+		return false, nil
+	}
+	var buf bytes.Buffer
+	if err := encodeTo(&buf, call, "    "); err != nil {
+		return false, err
+	}
+	return true, l.replace(name, func(w io.Writer) error {
+		if _, err := io.CopyN(w, old, seen.Size()-int64(len(tail))); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(w, ",\n    %s%s", bytes.TrimRight(buf.Bytes(), "\n"), tail)
+		return err
+	})
+}
+
+func encodeTo(buf *bytes.Buffer, v any, prefix string) error {
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent(prefix, "  ")
+	return enc.Encode(v)
 }
 
 // Record puts a new recording on a tape. The first one since this library was opened replaces
@@ -229,24 +286,26 @@ func (l *Library) Record(name string, calls []*Call) error {
 	if err := l.save(name, &Tape{Version: Version, Calls: calls}); err != nil {
 		return err
 	}
-	if l.recorded == nil {
-		l.recorded = map[string]bool{}
-	}
 	l.recorded[name] = true
 	return nil
 }
 
-// save writes to a temporary file first, so a crash leaves either the old tape or the new one.
 func (l *Library) save(name string, t *Tape) error {
-	file, err := l.file(name)
-	if err != nil {
+	var buf bytes.Buffer
+	if err := encodeTo(&buf, t, ""); err != nil {
 		return err
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(t); err != nil {
+	err := l.replace(name, func(w io.Writer) error { _, err := w.Write(buf.Bytes()); return err })
+	if len(t.Calls) == 0 {
+		delete(l.written, name) // an empty list is written on one line, so it has no tail to add before
+	}
+	return err
+}
+
+// replace writes to a temporary file first, so a crash leaves either the old tape or the new one.
+func (l *Library) replace(name string, write func(io.Writer) error) error {
+	file, err := l.file(name)
+	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
@@ -257,20 +316,28 @@ func (l *Library) save(name string, t *Tape) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(buf.Bytes())
+	err = write(tmp)
 	if err == nil {
 		err = tmp.Chmod(0o644)
 	}
 	if err == nil {
 		err = tmp.Sync()
 	}
+	info, statErr := tmp.Stat()
+	if err == nil {
+		err = statErr
+	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), file)
 	}
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), file)
+	l.written[name] = info
+	return nil
 }
 
 type Info struct {
