@@ -447,6 +447,10 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, ses *session, d
 			fail("The app disconnected")
 			return
 		}
+		var address *url.Error // its message quotes the whole address, and some providers take the key there
+		if errors.As(err, &address) {
+			err = address.Err
+		}
 		fail("Could not reach " + d.Provider)
 		refuse(w, http.StatusBadGateway, "upstream_unreachable", fmt.Sprintf("Tapedeck could not reach %s: %v", d.Provider, err))
 		return

@@ -422,6 +422,14 @@ func TestASlashInsideANameReachesTheProviderAsItWasSent(t *testing.T) {
 	}
 }
 
+func TestAProviderThatIsDownDoesNotPutTheKeyInTheMessage(t *testing.T) {
+	r := setup(t, counter(), func(c *Config) { c.Upstreams["down"] = &url.URL{Scheme: "http", Host: "127.0.0.1:1"} })
+	status, body := r.post("/down/v1/models/x:generate?key=AIzaSyA-my-private-key", `{}`)
+	if status != 502 || !strings.Contains(body, "Tapedeck could not reach down: ") || !strings.Contains(body, "127.0.0.1:1") || strings.Contains(body, "my-private-key") {
+		t.Fatalf("%d %s", status, body)
+	}
+}
+
 func TestOtherWebsitesAreTurnedAway(t *testing.T) {
 	r := setup(t, counter(), nil)
 	try := func(host, origin string) int {
