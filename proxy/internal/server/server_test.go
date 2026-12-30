@@ -325,13 +325,23 @@ func TestUnknownProvidersAreNamed(t *testing.T) {
 	if status != 404 || !strings.Contains(body, "tapedeck_unknown_provider") {
 		t.Fatalf("%d %s", status, body)
 	}
-	resp, err := http.Get(r.url + "/")
-	if err != nil {
-		t.Fatal(err)
+	read := func(path string) (int, string) {
+		resp, err := http.Get(r.url + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		page, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(page)
 	}
-	defer resp.Body.Close()
-	if page, _ := io.ReadAll(resp.Body); string(page) != "UI" {
-		t.Fatalf("the dashboard is gone: %s", page)
+	// An app that only reads, such as one that lists models, is told the same.
+	if status, body := read("/gemini/v1/models"); status != 404 || !strings.Contains(body, `no provider called \"gemini\". It knows anthropic.`) {
+		t.Fatalf("%d %s", status, body)
+	}
+	for _, path := range []string{"/", "/index.html"} {
+		if _, page := read(path); page != "UI" {
+			t.Fatalf("the dashboard is gone from %s: %s", path, page)
+		}
 	}
 }
 

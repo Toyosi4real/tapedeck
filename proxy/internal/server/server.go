@@ -85,9 +85,12 @@ func New(c Config) (*Server, error) {
 	files := http.FileServerFS(c.UI)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Only the dashboard is read from here. Anything else is an app whose base address names a
-		// provider this proxy was not given, and "404 page not found" would not tell it so.
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			name, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		// provider this proxy was not given, and "404 page not found" would not tell it so. An app
+		// can also read, as when it lists models, so a path that is no file of the dashboard counts too.
+		file := strings.TrimPrefix(r.URL.Path, "/")
+		_, missing := fs.Stat(c.UI, file)
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || (file != "" && missing != nil) {
+			name, _, _ := strings.Cut(file, "/")
 			refuse(w, http.StatusNotFound, "unknown_provider", fmt.Sprintf("Tapedeck has no provider called %q. It knows %s. Add others with --upstream", name, strings.Join(s.providers(), ", ")))
 			return
 		}
