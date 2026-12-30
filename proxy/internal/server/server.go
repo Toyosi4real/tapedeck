@@ -196,7 +196,20 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, ses *session, pro
 }
 
 func (s *Server) explain(ses *session, req tape.Request) string {
-	msg := fmt.Sprintf("Tape %q has no recording of this request. Record it by running once in auto or record mode.", ses.tape)
+	const record = " Record it by running once in auto or record mode."
+	asked := req.Method + " " + req.Path
+	others := ses.recorded(asked)
+	if others == nil {
+		// Most often the name is mistyped, or the tape was never committed.
+		return fmt.Sprintf("Tape %q is empty: nothing has been recorded on it yet. Check the name, or record it by running once in auto or record mode.", ses.tape)
+	}
+	msg := fmt.Sprintf("Tape %q has no recording of this request.", ses.tape) + record
+	if len(others) > 0 {
+		if len(others) > 4 {
+			others = append(others[:4], fmt.Sprintf("%d more", len(others)-4))
+		}
+		return fmt.Sprintf("Tape %q has no recording of %s. It only has %s.", ses.tape, asked, strings.Join(others, ", ")) + record
+	}
 	diffs := ses.closest(req, s.Matcher)
 	if len(diffs) == 0 {
 		return msg

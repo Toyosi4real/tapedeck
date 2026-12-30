@@ -147,6 +147,26 @@ func TestReplayModeNeverCallsOut(t *testing.T) {
 	}
 }
 
+func TestAMissingRecordingSaysWhatTheTapeHolds(t *testing.T) {
+	r := setup(t, counter(), nil)
+	path, _ := r.session("mistyped", ReplayOnly)
+	if status, body := r.post(path, `{"model":"m"}`); status != 422 || !strings.Contains(body, `Tape \"mistyped\" is empty: nothing has been recorded on it yet. Check the name`) {
+		t.Fatalf("%d %s", status, body)
+	}
+	path, done := r.session("a", Auto)
+	r.post(path, `{"model":"m"}`)
+	r.post(path+"/count_tokens", `{"model":"m"}`)
+	done(true)
+	path, _ = r.session("a", ReplayOnly)
+	other := strings.TrimSuffix(path, "/messages") + "/complete"
+	if status, body := r.post(other, `{"model":"m"}`); status != 422 || !strings.Contains(body, `has no recording of POST /v1/complete. It only has POST /v1/messages, POST /v1/messages/count_tokens. Record it`) {
+		t.Fatalf("%d %s", status, body)
+	}
+	if r.hits.Load() != 2 {
+		t.Fatal("replay mode contacted the provider")
+	}
+}
+
 func TestRepeatedRequestsReplayInOrder(t *testing.T) {
 	r := setup(t, counter(), nil)
 	path, done := r.session("a", Record)

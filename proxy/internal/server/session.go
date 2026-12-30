@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/rand"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/Toyosi4real/tapedeck/proxy/internal/fault"
@@ -86,6 +87,27 @@ func (s *session) closest(r tape.Request, m tape.Matcher) []tape.Difference {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return m.Closest(r, s.calls)
+}
+
+// recorded lists what else is on the tape when nothing there has the method and path asked
+// for. It is nil for an empty tape, and empty when the tape does have that method and path.
+func (s *session) recorded(asked string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.calls) == 0 {
+		return nil
+	}
+	others := []string{}
+	for _, c := range s.calls {
+		have := c.Request.Method + " " + c.Request.Path
+		if have == asked {
+			return []string{}
+		}
+		if !slices.Contains(others, have) {
+			others = append(others, have)
+		}
+	}
+	return others
 }
 
 func (s *session) keep(c *tape.Call, lib *tape.Library) error {
