@@ -167,6 +167,26 @@ func TestAMissingRecordingSaysWhatTheTapeHolds(t *testing.T) {
 	}
 }
 
+func TestRecordModeReplacesADamagedTape(t *testing.T) {
+	r := setup(t, counter(), nil)
+	file := filepath.Join(r.dir, "a.tape.json")
+	if err := os.WriteFile(file, []byte(`{"version":1,"calls":[`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := r.post("/_tapedeck/sessions", `{"tape":"a","mode":"auto"}`); status != 400 || !strings.Contains(body, "damaged") {
+		t.Fatalf("a damaged tape was opened for replay: %d %s", status, body)
+	}
+	if status, body := r.post("/_tapedeck/sessions", `{"tape":"../a","mode":"record"}`); status != 400 {
+		t.Fatalf("record mode took a bad name: %d %s", status, body)
+	}
+	path, done := r.session("a", Record)
+	r.post(path, `{"model":"m"}`)
+	done(true)
+	if fixed, err := tape.NewLibrary(r.dir).Load("a"); err != nil || len(fixed.Calls) != 1 {
+		t.Fatalf("the tape was not replaced: %v", err)
+	}
+}
+
 func TestRepeatedRequestsReplayInOrder(t *testing.T) {
 	r := setup(t, counter(), nil)
 	path, done := r.session("a", Record)

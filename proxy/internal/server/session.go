@@ -47,13 +47,18 @@ type session struct {
 }
 
 func newSession(name string, mode Mode, lib *tape.Library, plan *fault.Plan) (*session, error) {
-	t, err := lib.Load(name)
-	if err != nil {
-		return nil, err
-	}
-	s := &session{id: rand.Text(), tape: name, mode: mode, calls: t.Calls, place: map[string]int{}, used: map[*tape.Call]bool{}}
+	s := &session{id: rand.Text(), tape: name, mode: mode, place: map[string]int{}, used: map[*tape.Call]bool{}}
 	if mode == Record {
-		s.calls = nil
+		// The old tape is not read, so recording again is also the way to repair a damaged one.
+		if err := lib.Check(name); err != nil {
+			return nil, err
+		}
+	} else {
+		t, err := lib.Load(name)
+		if err != nil {
+			return nil, err
+		}
+		s.calls = t.Calls
 	}
 	s.faults = newRehearsal(plan, s.id, name)
 	return s, nil

@@ -147,6 +147,12 @@ func (l *Library) file(name string) (string, error) {
 	return filepath.Join(l.dir, filepath.FromSlash(name)+".tape.json"), nil
 }
 
+// Check reports whether a name can be used for a tape, without reading the tape.
+func (l *Library) Check(name string) error {
+	_, err := l.file(name)
+	return err
+}
+
 // Load returns an empty tape if there is no file yet.
 func (l *Library) Load(name string) (*Tape, error) {
 	l.mu.Lock()
