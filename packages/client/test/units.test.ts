@@ -80,6 +80,13 @@ test('finds secrets even when they were streamed in pieces', () => {
   assert.deepEqual(checkTape(tape).map((p) => [p.call, p.text.split(':')[0]]), [[1, 'looks like it contains a secret'], [2, 'contains an email address'], [4, 'recorded an error (HTTP 400)']]);
 });
 
+test('does not take git addresses or image names for email addresses', () => {
+  const said = (content: string) => checkTape({ version: 1, calls: [call({ request: { method: 'POST', path: '/', body: { content } } })] }).map((p) => p.text);
+  for (const fine of ['git clone git@github.com:acme/app.git', 'origin git@git.acme.co.uk:team/app (fetch)', 'use logo@2x.png and icon@3x.webp', 'npm install react@19.3.0']) assert.deepEqual(said(fine), [], fine);
+  assert.deepEqual(said('git@github.com:acme/app.git belongs to jo@company.com: ask her'), ['contains an email address: jo@company.com']);
+  assert.deepEqual(said('write to git@acme.dev.'), ['contains an email address: git@acme.dev']);
+});
+
 test('refuses files that are not tapes, and unknown modes', () => {
   assert.throws(() => parseTape('{'), /not valid JSON/);
   assert.throws(() => parseTape('{"a":1}'), /not a Tapedeck tape/);
