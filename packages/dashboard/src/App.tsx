@@ -83,20 +83,34 @@ function Meter({ state }: { state: ProxyState }) {
 }
 
 function Calls({ calls, selected, onSelect }: { calls: Entry[]; selected: string | null; onSelect(key: string): void }) {
+  const [query, setQuery] = useState('');
   if (calls.length === 0) return <p className="none">Calls appear here as your app makes them.</p>;
+  // Every word has to be somewhere in what the row shows, so "replay opus" finds replays of that model.
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = words.length === 0 ? calls : calls.filter((c) => {
+    const text = [c.model, c.path, c.tape, c.provider, c.source, c.status, c.http || '', c.error ?? '', c.fault ? `fault ${c.fault.kind ? faultLabel(c) : ''} ${whatNext(c)}` : ''].join(' ').toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
   return (
-    <ul className="rows">
-      {calls.map((c) => (
-        <li key={c.id}>
-          <button className={`row ${c.source}`} aria-current={selected === `call:${c.id}` || undefined} onClick={() => onSelect(`call:${c.id}`)}>
-            <span className="name">{c.model || c.path}</span>
-            <span className="num">{c.costUsd !== null && (c.source === 'replay' ? <s aria-label={`saved ${money(c.costUsd)}`}>{money(c.costUsd)}</s> : money(c.costUsd))}</span>
-            <span className="sub" title={c.tape}><Badge entry={c} />{c.fault ? whatNext(c) : c.error ?? c.tape}</span>
-            <span className="num sub">{c.status === 'running' ? 'running' : c.status === 'done' ? ms(c.durationMs) : ''}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <div className="find">
+        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery(''); } }} placeholder="Find by model, tape or status" aria-label="Find calls" />
+        {words.length > 0 && <p role="status">{shown.length} of {calls.length}</p>}
+      </div>
+      {shown.length === 0 && <p className="none">No call matches. Try a model, a tape, or a word such as replay, live, blocked or fault.</p>}
+      <ul className="rows">
+        {shown.map((c) => (
+          <li key={c.id}>
+            <button className={`row ${c.source}`} aria-current={selected === `call:${c.id}` || undefined} onClick={() => onSelect(`call:${c.id}`)}>
+              <span className="name">{c.model || c.path}</span>
+              <span className="num">{c.costUsd !== null && (c.source === 'replay' ? <s aria-label={`saved ${money(c.costUsd)}`}>{money(c.costUsd)}</s> : money(c.costUsd))}</span>
+              <span className="sub" title={c.tape}><Badge entry={c} />{c.fault ? whatNext(c) : c.error ?? c.tape}</span>
+              <span className="num sub">{c.status === 'running' ? 'running' : c.status === 'done' ? ms(c.durationMs) : ''}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
