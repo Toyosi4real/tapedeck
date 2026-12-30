@@ -9,11 +9,29 @@ import { money, ms } from './format.ts';
 
 const fromTape = (call: Call, tape: string, title: string): Recording => ({ title, model: call.model ?? '', provider: call.provider, tape, at: call.at, firstMs: call.response.chunks[0]?.atMs, durationMs: call.response.chunks.at(-1)?.atMs, request: call.request, response: call.response, usage: call.usage ?? null, costUsd: call.costUsd ?? null, error: null });
 
+/** What the address says is open, as in #call:12 or #tape:support-bot:0. */
+const fromAddress = (): string | null => /^#((?:call|tape:[\w./-]+):\d+)$/.exec(location.hash)?.[1] ?? null;
+const tapeOf = (selected: string | null): string | null => /^tape:(.*):\d+$/.exec(selected ?? '')?.[1] ?? null;
+
 export function App() {
   const { calls, connected } = useCalls();
-  const [view, setView] = useState<'calls' | 'tapes' | 'runs'>('calls');
-  const [selected, setSelected] = useState<string | null>(null);
-  const [tape, setTape] = useState<string | null>(null);
+  const [selected, show] = useState(fromAddress);
+  const [view, setView] = useState<'calls' | 'tapes' | 'runs'>(tapeOf(selected) ? 'tapes' : 'calls');
+  const [tape, setTape] = useState(tapeOf(selected));
+  // The open call is in the address, so it survives a reload and the Back button returns to it.
+  const setSelected = (key: string | null): void => {
+    if (key !== selected) history.pushState(null, '', key ? `#${key}` : location.pathname);
+    show(key);
+  };
+  useEffect(() => {
+    const follow = (): void => {
+      const key = fromAddress();
+      show(key);
+      if (tapeOf(key)) { setView('tapes'); setTape(tapeOf(key)); }
+    };
+    window.addEventListener('popstate', follow);
+    return () => window.removeEventListener('popstate', follow);
+  }, []);
   const [pinned, setPinned] = useState<Recording | null>(null);
   const finished = calls.filter((c) => c.status !== 'running').length;
   const { data: state } = useLoaded(`${finished}:${connected}`, api.state);
