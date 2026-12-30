@@ -2,6 +2,7 @@
 import { glob, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs, styleText } from 'node:util';
+import { alignCalls } from './align.ts';
 import { checkTape } from './check.ts';
 import { diffJson, diffWords } from './diff.ts';
 import { money } from './money.ts';
@@ -57,15 +58,15 @@ async function show(file: string): Promise<number> {
 async function diff(oldFile: string, newFile: string): Promise<number> {
   const [a, b] = [await load(oldFile), await load(newFile)];
   let changed = 0;
-  for (let i = 0; i < Math.max(a.calls.length, b.calls.length); i++) {
-    const [x, y] = [a.calls[i], b.calls[i]];
-    if (!x || !y) { changed++; print(`Call ${i + 1} is only in ${x ? oldFile : newFile}`); continue; }
+  for (const [i, j] of alignCalls(a.calls, b.calls)) {
+    if (i === undefined || j === undefined) { changed++; print(`Call ${(i ?? j)! + 1} is only in ${i === undefined ? newFile : oldFile}`); continue; }
+    const [x, y] = [a.calls[i]!, b.calls[j]!];
     const request = diffJson(x.request as never, y.request as never);
     // An answer that is an error has no text, so the error itself is what gets compared.
     const [before, after] = [outcomeText(x.response), outcomeText(y.response)];
     if (request.length === 0 && before === after && x.response.status === y.response.status) continue;
     changed++;
-    print(styleText('bold', `Call ${i + 1}`));
+    print(styleText('bold', `Call ${j + 1}`) + (i === j ? '' : `, which was call ${i + 1}`));
     if (x.response.status !== y.response.status) print(`  HTTP ${x.response.status} became HTTP ${y.response.status}`);
     for (const c of request) print(`  ${clean(c.path)}\n${styleText('red', `  - ${clean(JSON.stringify(c.before) ?? '(missing)')}`)}\n${styleText('green', `  + ${clean(JSON.stringify(c.after) ?? '(missing)')}`)}`);
     if (before !== after) print(indent(diffWords(before, after).map((p) => (p.kind === 'same' ? p.text : p.kind === 'del' ? `[-${p.text}-]` : `{+${p.text}+}`)).join('')));

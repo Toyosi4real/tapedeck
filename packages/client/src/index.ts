@@ -5,6 +5,7 @@ import { faultPlan, repeatHint, type Faults, type Resilience } from './faults.ts
 export * from './tape.ts';
 export * from './transcript.ts';
 export * from './diff.ts';
+export { alignCalls, type Pair } from './align.ts';
 export * from './faults.ts';
 export { checkTape, type Problem } from './check.ts';
 

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { money } from '../src/money.ts';
-import { checkTape, defaultMode, describeResilience, diffJson, diffWords, faultPlan, outcomeText, parseTape, readRequest, readResponse, repeatHint, type Call, type Resilience, type Tape } from '../src/index.ts';
+import { alignCalls, checkTape, defaultMode, describeResilience, diffJson, diffWords, faultPlan, outcomeText, parseTape, readRequest, readResponse, repeatHint, type Call, type Resilience, type Tape } from '../src/index.ts';
 
 const call = (over: Partial<Call> = {}): Call => ({ key: 'k', at: '2026-01-01T00:00:00Z', provider: 'anthropic', request: { method: 'POST', path: '/v1/messages', body: {} }, response: { status: 200, contentType: 'application/json', chunks: [] }, ...over });
 const stream = (...events: object[]) => ({ status: 200, contentType: 'text/event-stream', chunks: events.map((e, i) => ({ atMs: i * 10, text: `data: ${JSON.stringify(e)}\n\n` })) });
@@ -69,6 +69,20 @@ test('compares JSON and text', () => {
     assert.equal(d.filter((p) => p.kind !== 'add').map((p) => p.text).join(''), a);
     assert.equal(d.filter((p) => p.kind !== 'del').map((p) => p.text).join(''), b);
   }
+});
+
+test('finds the calls of two recordings that belong together', () => {
+  const ask = (content: string, path = '/v1/messages') => call({ key: `${path} ${content}`, request: { method: 'POST', path, body: { model: 'm', max_tokens: 5, messages: [{ role: 'user', content }] } } });
+  const [one, two, three] = [ask('one'), ask('two'), ask('three')];
+  assert.deepEqual(alignCalls([one, two, three], [one, two, three]), [[0, 0], [1, 1], [2, 2]]);
+  assert.deepEqual(alignCalls([one, two], [three, one, two]), [[undefined, 0], [0, 1], [1, 2]], 'a call added at the start');
+  assert.deepEqual(alignCalls([one, two, three], [one, three]), [[0, 0], [1, undefined], [2, 1]], 'a call that is gone');
+  assert.deepEqual(alignCalls([one, two], [ask('count', '/v1/count'), ask('one!'), two]), [[undefined, 0], [0, 1], [1, 2]], 'a changed call beside a new one');
+  assert.deepEqual(alignCalls([one], [ask('one', '/v1/count')]), [[0, undefined], [undefined, 0]], 'another address is another call');
+  assert.deepEqual(alignCalls([one, one, two], [one, two]), [[0, 0], [1, undefined], [2, 1]], 'the same question asked once less');
+  assert.deepEqual(alignCalls([], [one]), [[undefined, 0]]);
+  const many = Array.from({ length: 200 }, (_, i) => ask(`old ${i}`));
+  assert.deepEqual(alignCalls(many, [one, ...many.slice(0, 150), two, ...many.slice(151)]).filter(([i, j]) => i !== undefined && j !== undefined && many[i] !== undefined && j - i !== 1), []);
 });
 
 test('writes costs so that small ones stay readable', () => {
@@ -165,6 +179,11 @@ test('command line: check, show and diff', async () => {
   assert.match(show.out, / {2}\$0\.00000042$/m, 'a tiny cost was rounded away');
   assert.ok(!show.out.includes('\u001b[31m'), 'terminal codes from a tape were printed');
   assert.match(diff.out, /\[-red-\]\{\+blue\+\} car/);
+  // A call added at the start does not make the calls after it look changed.
+  await fs.writeFile(path.join(dir, 'd.tape.json'), JSON.stringify({ version: 1, calls: [call({ key: 'new' }), answer('blue car')] }));
+  const moved = await run('diff', 'a.tape.json', 'd.tape.json');
+  assert.match(moved.out, /^Call 1 is only in d\.tape\.json\nCall 2, which was call 1\n {4}\[-red-\]\{\+blue\+\} car\n2 calls changed\n$/);
+  await fs.rm(path.join(dir, 'd.tape.json'));
   // Two recordings can differ in nothing but how the provider refused.
   const refused = (status: number, message: string) => call({ response: { status, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }) }] } });
   await fs.writeFile(path.join(dir, 'e1.tape.json'), JSON.stringify({ version: 1, calls: [refused(400, 'max_tokens is too large')] }));
