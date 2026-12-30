@@ -28,6 +28,19 @@ export function App() {
     return () => clearInterval(timer);
   }, [waiting]);
 
+  // Escape leaves a comparison first, then the open call, and puts the keyboard back on its row.
+  useEffect(() => {
+    if (!selected) return;
+    const leave = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (pinned) { setPinned(null); return; }
+      setSelected(null);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-key="${CSS.escape(selected)}"]`)?.focus());
+    };
+    window.addEventListener('keydown', leave);
+    return () => window.removeEventListener('keydown', leave);
+  }, [selected, pinned]);
+
   const entry = calls.find((c) => `call:${c.id}` === selected);
   const { data: loaded, error } = useLoaded(`${selected}:${entry?.status}`, async (): Promise<{ key: string; recording: Recording } | null> => {
     if (!selected) return null;
@@ -101,7 +114,7 @@ function Calls({ calls, selected, onSelect }: { calls: Entry[]; selected: string
       <ul className="rows">
         {shown.map((c) => (
           <li key={c.id}>
-            <button className={`row ${c.source}`} aria-current={selected === `call:${c.id}` || undefined} onClick={() => onSelect(`call:${c.id}`)}>
+            <button className={`row ${c.source}`} data-key={`call:${c.id}`} aria-current={selected === `call:${c.id}` || undefined} onClick={() => onSelect(`call:${c.id}`)}>
               <span className="name">{c.model || c.path}</span>
               <span className="num">{c.costUsd !== null && (c.source === 'replay' ? <s aria-label={`saved ${money(c.costUsd)}`}>{money(c.costUsd)}</s> : money(c.costUsd))}</span>
               <span className="sub" title={c.tape}><Badge entry={c} />{c.fault ? whatNext(c) : c.error ?? c.tape}</span>
@@ -135,7 +148,7 @@ function Tapes({ open, refresh, onOpen, selected, onSelect }: { open: string | n
           </button>
           {open === t.name && tape?.name === t.name && (
             <ul>{tape.calls.map((c, i) => (
-              <li key={i}><button className="row nested" aria-current={selected === `tape:${t.name}:${i}` || undefined} onClick={() => onSelect(`tape:${t.name}:${i}`)}>
+              <li key={i}><button className="row nested" data-key={`tape:${t.name}:${i}`} aria-current={selected === `tape:${t.name}:${i}` || undefined} onClick={() => onSelect(`tape:${t.name}:${i}`)}>
                 <span className="name">{i + 1}. {c.model ?? c.request.path}</span><span className="num">{c.costUsd !== undefined && money(c.costUsd)}</span>
               </button></li>
             ))}</ul>
