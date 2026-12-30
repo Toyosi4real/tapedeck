@@ -56,6 +56,28 @@ func TestClosestExplainsTheDifference(t *testing.T) {
 	}
 }
 
+func TestLongTextsAreShownWhereTheyDiffer(t *testing.T) {
+	m := Matcher{}
+	prompt := strings.Repeat("You are a careful assistant. ", 20)
+	old, _ := m.Prepare("POST", "/v1", "", []byte(`{"system":"`+prompt+`Answer in French."}`))
+	now, _ := m.Prepare("POST", "/v1", "", []byte(`{"system":"`+prompt+`Answer in German and keep it short."}`))
+	d := m.Closest(now, []*Call{{Request: old}})
+	if len(d) != 1 || d[0].Recorded == d[0].Received {
+		t.Fatalf("the two prompts look the same: %+v", d)
+	}
+	if !strings.HasPrefix(d[0].Recorded, `"...`) || !strings.HasSuffix(d[0].Recorded, `Answer in French."`) || !strings.HasSuffix(d[0].Received, `Answer in German and keep it short."`) {
+		t.Fatalf("%+v", d[0])
+	}
+	if len(d[0].Received) > 140 {
+		t.Fatalf("too long to read: %q", d[0].Received)
+	}
+	// Short texts are quoted whole, and a text that grew shows where the old one ended.
+	short, _ := m.Prepare("POST", "/v1", "", []byte(`{"system":"Be brief."}`))
+	if d := m.Closest(old, []*Call{{Request: short}}); len(d) != 1 || d[0].Recorded != `"Be brief."` || !strings.HasPrefix(d[0].Received, `"You are`) || !strings.HasSuffix(d[0].Received, `..."`) {
+		t.Fatalf("%+v", d)
+	}
+}
+
 func TestTidyKeepsEventsWhole(t *testing.T) {
 	whole := "data: {\"t\":\"caf\u00e9 " + secret + "\"}\n\ndata: two\n\n"
 	cut := strings.Index(whole, "\u00e9") + 1 // inside a character

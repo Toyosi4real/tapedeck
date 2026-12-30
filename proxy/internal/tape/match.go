@@ -173,17 +173,57 @@ func compare(path string, a, b any, out *[]Difference) {
 		}
 	}
 	if !bytes.Equal(encode(a), encode(b)) {
+		if x, ok := a.(string); ok {
+			if y, ok := b.(string); ok {
+				x, y = aroundChange(x, y)
+				*out = append(*out, Difference{path, x, y})
+				return
+			}
+		}
 		*out = append(*out, Difference{path, show(a, true), show(b, true)})
 	}
 }
+
+// aroundChange shows two texts from just before the place where they part. Long prompts mostly
+// differ far from their start, and cut off at the same length they would look the same.
+func aroundChange(a, b string) (string, string) {
+	x, y := []rune(a), []rune(b)
+	if len(x) <= shown && len(y) <= shown {
+		return show(a, true), show(b, true)
+	}
+	same := 0
+	for same < len(x) && same < len(y) && x[same] == y[same] {
+		same++
+	}
+	from := max(0, same-lead)
+	cut := func(r []rune) string {
+		text, end := "", min(len(r), from+shown-lead)
+		if from > 0 {
+			text = "..."
+		}
+		text += string(r[from:end])
+		if end < len(r) {
+			text += "..."
+		}
+		return string(encode(text))
+	}
+	return cut(x), cut(y)
+}
+
+const (
+	// shown is the most characters of a value that a difference quotes, and lead is how many of
+	// them come before the change in a long text.
+	shown = 120
+	lead  = 40
+)
 
 func show(v any, present bool) string {
 	if !present {
 		return "(missing)"
 	}
 	s := []rune(string(encode(v)))
-	if len(s) > 120 {
-		return string(s[:117]) + "..."
+	if len(s) > shown {
+		return string(s[:shown-3]) + "..."
 	}
 	return string(s)
 }
