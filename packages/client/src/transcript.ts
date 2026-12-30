@@ -4,7 +4,7 @@ import { bodyText, isObject, type Json, type TapeRequest, type TapeResponse } fr
  * Providers describe a conversation in different shapes. A transcript is one shape for all of
  * them, so tapes can be shown, compared and checked without knowing which provider was used.
  */
-export interface Part { kind: 'text' | 'thinking' | 'tool_call' | 'tool_result' | 'other'; text: string; name?: string }
+export interface Part { kind: 'text' | 'thinking' | 'tool_call' | 'tool_result' | 'other'; text: string; name?: string; /** A picture that is on the tape, as a data: address. */ image?: string }
 export interface Turn { role: string; parts: Part[] }
 export interface Answer { turn: Turn; stopReason: string | null; error: string | null }
 export interface Conversation { system: string; turns: Turn[]; tools: string[]; settings: Record<string, Json> }
@@ -26,12 +26,23 @@ function part(block: Json): Part {
     case 'redacted_thinking': return { kind: 'thinking', text: '(hidden by the provider)' };
     case 'tool_use': case 'server_tool_use': case 'mcp_tool_use': return { kind: 'tool_call', name: str(block.name), text: pretty(block.input) };
     case 'tool_result': return { kind: 'tool_result', text: resultText(block.content) };
+    case 'image': case 'image_url': case 'input_image': return picture(block);
     default:
       // Tools the provider runs itself, such as web_search_tool_result.
       if (str(block.type).endsWith('_tool_result')) return { kind: 'tool_result', name: str(block.type).slice(0, -'_tool_result'.length), text: resultText(block.content) };
       return { kind: 'other', name: str(block.type), text: `(${str(block.type) || 'unknown'} content)` };
   }
 }
+
+/** Each format says in its own way where a picture is. Only those on the tape are shown: loading one from its address would tell that website. */
+function picture(block: { [key: string]: Json }): Part {
+  const source = isObject(block.source) ? block.source : {};
+  const address = source.type === 'base64' ? `data:${str(source.media_type)};base64,${str(source.data)}` : str(source.url) || str(isObject(block.image_url) ? block.image_url.url : block.image_url);
+  const [, kind, data] = /^data:(image\/(?:png|jpeg|gif|webp));base64,(.*)$/s.exec(address) ?? [];
+  if (kind && data) return { kind: 'other', name: 'image', text: `(${kind}, ${Math.max(1, Math.round((data.length * 3) / 4 / 1024))} KB)`, image: address };
+  return { kind: 'other', name: 'image', text: /^https?:/.test(address) ? `(image at ${address})` : '(image content)' };
+}
+
 const content = (v: Json | undefined): Part[] => (typeof v === 'string' ? (v ? [{ kind: 'text', text: v }] : []) : list(v).map(part));
 
 /** What a tool gave back: text, or search results, or fields such as the output and the exit code of a program. */

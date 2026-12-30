@@ -81,6 +81,20 @@ test('reads tools that the provider runs itself', () => {
   assert.deepEqual(drawn.turns.map((t) => t.parts[0]!.text), ['{}', '{\n  "type": "computer_screenshot",\n  "image_url": "(image/png, 5022 characters)"\n}', '[\n  {\n    "stdout": "ok"\n  }\n]', 'plain']);
 });
 
+test('finds pictures in all three formats, and leaves those on a website there', () => {
+  const data = 'iVBORw0KGgo='.repeat(300);
+  const url = `data:image/png;base64,${data}`;
+  const seen = (block: object) => readRequest({ method: 'POST', path: '/', body: { messages: [{ role: 'user', content: [block as Json] }] } }).turns[0]!.parts[0]!;
+  const shown = { kind: 'other', name: 'image', text: '(image/png, 3 KB)', image: url };
+  assert.deepEqual(seen({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }), shown);
+  assert.deepEqual(seen({ type: 'image_url', image_url: { url } }), shown);
+  assert.deepEqual(seen({ type: 'input_image', image_url: url }), shown);
+  for (const block of [{ type: 'image', source: { type: 'url', url: 'https://example.com/a.png' } }, { type: 'image_url', image_url: { url: 'https://example.com/a.png' } }]) {
+    assert.deepEqual(seen(block), { kind: 'other', name: 'image', text: '(image at https://example.com/a.png)' });
+  }
+  for (const block of [{ type: 'input_image', file_id: 'file_1' }, { type: 'image_url', image_url: { url: 'data:text/html;base64,PGI+' } }]) assert.equal(seen(block).image, undefined);
+});
+
 test('an answer that is only an error still has something to compare', () => {
   const refused = (message: string) => ({ status: 400, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }) }] });
   assert.equal(outcomeText(refused('max_tokens is too large')), 'max_tokens is too large');

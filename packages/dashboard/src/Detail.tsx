@@ -74,7 +74,9 @@ function TurnView({ turn, fresh, live }: { turn: Turn; fresh?: boolean; live?: b
       <div>{turn.parts.map((p, i) => (
         <div key={i} className={`part ${p.kind}`}>
           {LABEL[p.kind] && <p className="label">{LABEL[p.kind]} {p.name && <code>{p.name}</code>}</p>}
-          {p.kind === 'tool_call' || p.kind === 'tool_result' ? <pre>{p.text}</pre> : <p className="pre">{p.text}</p>}
+          {p.kind === 'tool_call' || p.kind === 'tool_result' ? <pre>{p.text}</pre>
+            : p.image ? <figure><img src={p.image} alt={`Picture sent by the ${turn.role}`} /><figcaption>{p.text.slice(1, -1)}</figcaption></figure>
+            : <p className="pre">{p.text}</p>}
         </div>
       ))}</div>
     </section>
