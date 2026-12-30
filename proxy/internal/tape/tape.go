@@ -174,6 +174,16 @@ func (l *Library) Check(name string) error {
 	return err
 }
 
+// Has reports whether a tape has been recorded. Load does not tell, since a new tape starts empty.
+func (l *Library) Has(name string) bool {
+	file, err := l.file(name)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(file)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // Load returns an empty tape if there is no file yet.
 func (l *Library) Load(name string) (*Tape, error) {
 	l.mu.Lock()

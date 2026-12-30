@@ -486,6 +486,29 @@ func TestReplayCanKeepTheOriginalTiming(t *testing.T) {
 	}
 }
 
+func TestATapeThatDoesNotExistIsNotShownAsAnEmptyOne(t *testing.T) {
+	r := setup(t, counter(), nil)
+	r.post("/anthropic/v1/messages", `{}`)
+	for path, want := range map[string]struct {
+		status int
+		body   string
+	}{
+		"default":    {200, `"calls":[{`},
+		"mistyped":   {404, `There is no tape called \"mistyped\"`},
+		"a%2F..%2Fb": {400, "a tape name may only use"},
+	} {
+		resp, err := http.Get(r.url + "/_tapedeck/tapes/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != want.status || !strings.Contains(string(body), want.body) {
+			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+}
+
 func TestDashboardSeesPastAndNewCalls(t *testing.T) {
 	r := setup(t, counter(), nil)
 	r.post("/anthropic/v1/messages", `{"model":"first"}`)

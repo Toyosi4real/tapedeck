@@ -617,9 +617,14 @@ func (s *Server) tapes(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) tape(w http.ResponseWriter, r *http.Request) {
-	t, err := s.Library.Load(r.PathValue("name"))
+	name := r.PathValue("name")
+	t, err := s.Library.Load(name)
 	if err != nil {
 		refuse(w, 400, "tape", err.Error())
+		return
+	}
+	if !s.Library.Has(name) {
+		refuse(w, 404, "not_found", fmt.Sprintf("There is no tape called %q", name))
 		return
 	}
 	reply(w, 200, t)
