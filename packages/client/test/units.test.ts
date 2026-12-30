@@ -141,6 +141,7 @@ test('command line: check, show and diff', async () => {
   assert.match(show.out, / {2}\$0\.00000042$/m, 'a tiny cost was rounded away');
   assert.ok(!show.out.includes('\u001b[31m'), 'terminal codes from a tape were printed');
   assert.match(diff.out, /\[-red-\]\{\+blue\+\} car/);
+  assert.equal((await run('show', '.')).out, `. is a folder. Name one tape in it, such as polite.tape.json\n`);
   // A damaged tape is reported, and the tapes after it are still checked.
   await fs.writeFile(path.join(dir, 'a-broken.tape.json'), '{"version":1,"calls":[');
   await fs.writeFile(path.join(dir, 'c.tape.json'), JSON.stringify({ version: 1, calls: [call({ response: { status: 400, chunks: [] } })] }));

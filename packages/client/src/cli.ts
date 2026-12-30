@@ -17,6 +17,7 @@ const HELP = `Work with Tapedeck tapes.
 
 // Node's own message for a missing file names a system call, which does not help someone who mistyped a path.
 const existing = <T>(reading: Promise<T>, file: string): Promise<T> => reading.catch((error: NodeJS.ErrnoException) => {
+  if (error.code === 'EISDIR') throw new Error(`${file} is a folder. Name one tape in it, such as ${path.join(file, 'polite.tape.json')}`);
   throw error.code === 'ENOENT' ? new Error(`There is no file or folder called ${file}`) : error;
 });
 const load = async (file: string): Promise<Tape> => parseTape(await existing(readFile(file, 'utf8'), file), file);
