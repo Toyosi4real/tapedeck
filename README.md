@@ -112,6 +112,7 @@ Settings go in the `[pytest]` section of `pytest.ini`, and `--tapedeck-mode` set
 | `tapedeck_ignore` | body fields to ignore when matching, one on each line |
 | `tapedeck_upstreams` | extra providers, one `name=url` on each line |
 | `tapedeck_budget` | most to spend in dollars before calls are refused |
+| `tapedeck_prices` | JSON file with the prices of more models, which the limit needs for every model it lets through |
 
 ## Rehearse a bad day
 

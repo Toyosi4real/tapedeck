@@ -22,6 +22,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addini("tapedeck_ignore", "body fields to ignore when matching requests", type="linelist", default=[])
     parser.addini("tapedeck_upstreams", "extra providers, one name=url on each line", type="linelist", default=[])
     parser.addini("tapedeck_budget", "most to spend in dollars before calls are refused", default="")
+    parser.addini("tapedeck_prices", "JSON file with the prices of more models, for the spending limit", default="")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -51,7 +52,16 @@ def tapedeck(pytestconfig: pytest.Config) -> Iterator[Tapedeck]:
         budget_usd = float(budget) if budget else None
     except ValueError:
         raise pytest.UsageError(f"tapedeck_budget needs a number of dollars, not {budget!r}") from None
-    with Tapedeck(str(folder), ignore=pytestconfig.getini("tapedeck_ignore"), upstreams=upstreams, budget_usd=budget_usd) as deck:
+    prices = pytestconfig.getini("tapedeck_prices")
+    if prices:
+        prices = str(Path(pytestconfig.rootpath, prices))
+        if not Path(prices).is_file():
+            raise pytest.UsageError(f"tapedeck_prices names a file that does not exist: {prices}")
+    try:
+        deck = Tapedeck(str(folder), ignore=pytestconfig.getini("tapedeck_ignore"), upstreams=upstreams, budget_usd=budget_usd, prices=prices or None)
+    except TapedeckError as error:
+        raise pytest.UsageError(str(error)) from None
+    with deck:
         yield deck
 
 

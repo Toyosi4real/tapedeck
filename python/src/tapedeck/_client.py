@@ -76,13 +76,22 @@ class Session:
 
 
 class Tapedeck:
-    """Runs the proxy on a free port. It stops by itself if this program ends."""
+    """Runs the proxy on a free port. It stops by itself if this program ends.
 
-    def __init__(self, tapes: str = "tapes", *, budget_usd: float | None = None, ignore: Sequence[str] = (), upstreams: Mapping[str, str] | None = None, binary: str | None = None) -> None:
+    `prices` is a JSON file with the prices of more models, which a spending limit needs for
+    every model it is to let through. `speed` replays streams with their recorded timing: 1 is as
+    recorded, and 0, the default, does not wait.
+    """
+
+    def __init__(self, tapes: str = "tapes", *, budget_usd: float | None = None, ignore: Sequence[str] = (), upstreams: Mapping[str, str] | None = None, prices: str | None = None, speed: float | None = None, binary: str | None = None) -> None:
         binary = binary or os.environ.get("TAPEDECK_BIN") or "tapedeck"
         args = [binary, "--child", "--port", "0", "--tapes", tapes]
         if budget_usd is not None:
             args += ["--budget", str(budget_usd)]
+        if prices:
+            args += ["--prices", prices]
+        if speed is not None:
+            args += ["--speed", str(speed)]
         for field in ignore:
             args += ["--ignore", field]
         for name, url in (upstreams or {}).items():

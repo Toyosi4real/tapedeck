@@ -124,6 +124,34 @@ def test_settings_with_mistakes_are_explained(project, provider, pytester, setti
     assert provider.calls == 0
 
 
+def test_a_spending_limit_can_be_given_the_prices_of_more_models(project, provider, pytester):
+    code = """
+import json, urllib.error, urllib.request
+
+def test_a(tape):
+    body = json.dumps({"model": "my-model", "max_tokens": 10}).encode()
+    try:
+        urllib.request.urlopen(urllib.request.Request(tape.url("anthropic") + "/v1/messages", body))
+    except urllib.error.HTTPError as error:
+        raise AssertionError(json.load(error)["error"]["message"]) from None
+"""
+    ini = f"[pytest]\ntapedeck_upstreams = anthropic=http://127.0.0.1:{provider.server_port}\ntapedeck_budget = 1\n"
+    pytester.makeini(ini)
+    refused = project(code)
+    refused.assert_outcomes(failed=1)
+    refused.stdout.fnmatch_lines(['*the price of "my-model" is not known*'])
+    pytester.makeini(ini + "tapedeck_prices = prices.json\n")
+    missing = project(code)
+    missing.assert_outcomes(errors=1)
+    missing.stdout.fnmatch_lines(["*tapedeck_prices names a file that does not exist: *prices.json*"])
+    pytester.path.joinpath("prices.json").write_text('{"my-model": {"input": 1, "ouput": 2}}')
+    project(code).stdout.fnmatch_lines(['*unknown field "ouput"*'])
+    assert provider.calls == 0
+    pytester.path.joinpath("prices.json").write_text('{"my-model": {"input": 1, "output": 2}}')
+    project(code).assert_outcomes(passed=1)
+    assert provider.calls == 1
+
+
 @pytest.mark.parametrize(
     "marker, message",
     [
