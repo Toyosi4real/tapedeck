@@ -141,6 +141,14 @@ test('command line: check, show and diff', async () => {
   assert.match(show.out, / {2}\$0\.00000042$/m, 'a tiny cost was rounded away');
   assert.ok(!show.out.includes('\u001b[31m'), 'terminal codes from a tape were printed');
   assert.match(diff.out, /\[-red-\]\{\+blue\+\} car/);
+  // Two recordings can differ in nothing but how the provider refused.
+  const refused = (status: number, message: string) => call({ response: { status, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }) }] } });
+  await fs.writeFile(path.join(dir, 'e1.tape.json'), JSON.stringify({ version: 1, calls: [refused(400, 'max_tokens is too large')] }));
+  await fs.writeFile(path.join(dir, 'e2.tape.json'), JSON.stringify({ version: 1, calls: [refused(404, 'no such model')] }));
+  const errors = await run('diff', 'e1.tape.json', 'e2.tape.json');
+  assert.equal(errors.code, 1);
+  assert.match(errors.out, /Call 1\n {2}HTTP 400 became HTTP 404\n {4}\[-max_tokens is too large-\]\{\+no such model\+\}\n1 call changed/);
+  await Promise.all(['e1', 'e2'].map((name) => fs.rm(path.join(dir, `${name}.tape.json`))));
   assert.equal((await run('show', '.')).out, `. is a folder. Name one tape in it, such as polite.tape.json\n`);
   // A damaged tape is reported, and the tapes after it are still checked.
   await fs.writeFile(path.join(dir, 'a-broken.tape.json'), '{"version":1,"calls":[');

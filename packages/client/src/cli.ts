@@ -61,10 +61,13 @@ async function diff(oldFile: string, newFile: string): Promise<number> {
     const [x, y] = [a.calls[i], b.calls[i]];
     if (!x || !y) { changed++; print(`Call ${i + 1} is only in ${x ? oldFile : newFile}`); continue; }
     const request = diffJson(x.request as never, y.request as never);
-    const [before, after] = [answerText(x.response), answerText(y.response)];
-    if (request.length === 0 && before === after) continue;
+    // An answer that is an error has no text, so the error itself is what gets compared.
+    const said = (call: typeof x): string => [answerText(call.response), readResponse(call.response).error ?? ''].filter(Boolean).join('\n');
+    const [before, after] = [said(x), said(y)];
+    if (request.length === 0 && before === after && x.response.status === y.response.status) continue;
     changed++;
     print(styleText('bold', `Call ${i + 1}`));
+    if (x.response.status !== y.response.status) print(`  HTTP ${x.response.status} became HTTP ${y.response.status}`);
     for (const c of request) print(`  ${clean(c.path)}\n${styleText('red', `  - ${clean(JSON.stringify(c.before) ?? '(missing)')}`)}\n${styleText('green', `  + ${clean(JSON.stringify(c.after) ?? '(missing)')}`)}`);
     if (before !== after) print(indent(diffWords(before, after).map((p) => (p.kind === 'same' ? p.text : p.kind === 'del' ? `[-${p.text}-]` : `{+${p.text}+}`)).join('')));
   }
