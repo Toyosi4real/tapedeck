@@ -43,8 +43,20 @@ func LoadPrices(file string) (Prices, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(data, &p); err != nil {
+	var own map[string]json.RawMessage
+	if err := json.Unmarshal(data, &own); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	for model, raw := range own {
+		// A mistyped field would be skipped and leave that price at zero, so the model's calls
+		// would pass the spending limit for nothing.
+		var price Price
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		if err := d.Decode(&price); err != nil {
+			return nil, fmt.Errorf("%s: the prices of %q could not be read: %s. Use input, output, cacheRead, cacheWrite5m, cacheWrite1h, longAbove and longTimes", file, model, strings.TrimPrefix(err.Error(), "json: "))
+		}
+		p[model] = price
 	}
 	// A negative price would lower the amount spent and let calls past the limit.
 	for model, price := range p {
