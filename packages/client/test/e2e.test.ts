@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import Anthropic from '@anthropic-ai/sdk';
-import OpenAI from 'openai';
+import OpenAI, { toFile } from 'openai';
 import { Tapedeck, describeResilience, parseTape, readResponse, type Options, type Session } from '../src/index.ts';
 import { fakeProvider } from './provider.ts';
 
@@ -51,6 +51,22 @@ test('the official OpenAI library works too', async (t) => {
   assert.equal(await ask('auto'), 'Hello there');
   assert.equal(await ask('replay'), 'Hello there');
   assert.equal(provider.calls(), 1);
+});
+
+test('an audio file that is uploaded matches its recording, and another file does not', async (t) => {
+  const { provider, tapes, deck } = await setup(t);
+  const hear = (sound: number[], mode: 'auto' | 'replay') => deck.withTape('sound', async (s) => {
+    // A new file each time, so the library also makes up a new boundary for the form.
+    const file = await toFile(new Uint8Array(sound), 'hello.wav', { type: 'audio/wav' });
+    return (await new OpenAI({ apiKey: 'k', baseURL: s.url('openai'), maxRetries: 0 }).audio.transcriptions.create({ model: 'some-model', file })).text;
+  }, { mode });
+  const sound = [0x52, 0x49, 0x46, 0x46, 0xff, 0x00, 0xfe];
+  assert.equal(await hear(sound, 'auto'), 'Heard 1');
+  assert.equal(await hear(sound, 'replay'), 'Heard 1');
+  assert.equal(await hear([...sound, 0x41], 'auto'), 'Heard 2');
+  await assert.rejects(hear([0x42], 'replay'), /has no recording of this request.*The closest recording differs in/s);
+  assert.equal(provider.calls(), 2);
+  assert.match(await fs.readFile(path.join(tapes, 'sound.tape.json'), 'utf8'), /"body": "--tapedeck-form-boundary/);
 });
 
 test('a missing recording fails at once and says what changed', async (t) => {

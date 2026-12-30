@@ -8,6 +8,7 @@ export async function fakeProvider(): Promise<{ url: string; calls: () => number
     calls++;
     let text = '';
     for await (const chunk of req) text += chunk;
+    if (req.url === '/v1/audio/transcriptions') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ text: `Heard ${calls}` }));
     const body = JSON.parse(text) as { stream?: boolean; model: string };
     const send = async (events: object[], named: boolean): Promise<void> => {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
