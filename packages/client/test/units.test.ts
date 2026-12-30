@@ -200,6 +200,9 @@ test('command line: check, show and diff', async () => {
   assert.match(errors.out, /Call 1\n {2}HTTP 400 became HTTP 404\n {4}\[-max_tokens is too large-\]\{\+no such model\+\}\n1 call changed/);
   await Promise.all(['e1', 'e2'].map((name) => fs.rm(path.join(dir, `${name}.tape.json`))));
   assert.equal((await run('show', '.')).out, `. is a folder. Name one tape in it, such as polite.tape.json\n`);
+  await fs.mkdir(path.join(dir, 'empty'));
+  const empty = await run('check', 'empty');
+  assert.deepEqual([empty.code, empty.out], [2, 'There are no tapes in empty. Name the folder that holds them\n']);
   // A damaged tape is reported, and the tapes after it are still checked.
   await fs.writeFile(path.join(dir, 'a-broken.tape.json'), '{"version":1,"calls":[');
   await fs.writeFile(path.join(dir, 'c.tape.json'), JSON.stringify({ version: 1, calls: [call({ response: { status: 400, chunks: [] } })] }));

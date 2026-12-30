@@ -29,6 +29,8 @@ const indent = (s: string): string => clean(s).split('\n').map((l) => `    ${l}`
 
 async function check(target: string): Promise<number> {
   const files = (await existing(stat(target), target)).isDirectory() ? (await Array.fromAsync(glob('**/*.tape.json', { cwd: target }))).sort().map((f) => path.join(target, f)) : [target];
+  // Passing would tell a build that points at the wrong folder that its tapes are clean.
+  if (files.length === 0) throw new Error(`There are no tapes in ${target}. Name the folder that holds them`);
   let found = 0;
   for (const file of files) {
     // One tape that cannot be read is a problem like any other, and the rest are still checked.
