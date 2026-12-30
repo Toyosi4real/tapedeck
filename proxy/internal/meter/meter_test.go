@@ -114,13 +114,13 @@ func TestARefusalSaysWhereTheMoneyIs(t *testing.T) {
 			t.Errorf("reserving %v: %v", amount, err)
 		}
 	}
-	says(1.5, "could cost up to $1.5000, but only $1.0000 of the $1 limit is free. That is more than the whole limit")
+	says(1.5, "could cost up to $1.5000, but only $1.0000 of the $1 limit is free. That is more than the whole limit. The worst case counts every byte sent as a token, and all of max_tokens. Make either smaller, or raise the limit")
 	if err := b.Reserve(0.6); err != nil {
 		t.Fatal(err)
 	}
 	says(0.5, "$0.6000 is held for calls that are still running, so it may fit once they finish")
 	b.Settle(0.6, 0.6)
-	says(0.5, "only $0.4000 of the $1 limit is free. $0.6000 is spent. Raise the limit, or lower max_tokens")
+	says(0.5, "only $0.4000 of the $1 limit is free. $0.6000 is spent. The worst case counts every byte sent as a token, and all of max_tokens. Raise the limit, or make either smaller")
 	// Held money that would not be enough even when it comes back is not offered as hope.
 	if err := b.Reserve(0.3); err != nil {
 		t.Fatal(err)

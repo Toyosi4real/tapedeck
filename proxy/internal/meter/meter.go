@@ -159,6 +159,9 @@ func (b *Budget) Totals() Totals {
 	return Totals{b.limit, b.spent, b.reserved}
 }
 
+// Which of the two weighs more differs: a picture is a long prompt, however short the answer.
+const worstCase = "The worst case counts every byte sent as a token, and all of max_tokens"
+
 func (b *Budget) Reserve(amount float64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -167,11 +170,11 @@ func (b *Budget) Reserve(amount float64) error {
 		// What to do depends on where the money is: held money comes back, spent money does not.
 		switch {
 		case amount > b.limit:
-			msg += ". That is more than the whole limit. The worst case follows max_tokens, so lower that or raise the limit"
+			msg += ". That is more than the whole limit. " + worstCase + ". Make either smaller, or raise the limit"
 		case b.reserved > 0 && b.spent+amount <= b.limit:
 			msg += fmt.Sprintf(". $%.4f is held for calls that are still running, so it may fit once they finish", b.reserved)
 		default:
-			msg += fmt.Sprintf(". $%.4f is spent. Raise the limit, or lower max_tokens to make the worst case smaller", b.spent)
+			msg += fmt.Sprintf(". $%.4f is spent. %s. Raise the limit, or make either smaller", b.spent, worstCase)
 		}
 		return errors.New(msg)
 	}
