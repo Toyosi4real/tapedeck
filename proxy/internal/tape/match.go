@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Matcher turns requests into keys. Requests with the same key get the same recording.
@@ -35,10 +36,19 @@ func (m Matcher) Prepare(method, path, rawQuery string, body []byte) (Request, s
 		if v, err := decode(Redact(body)); err == nil {
 			r.Body = encode(v)
 		} else {
-			r.Body = encode(string(Redact(bytes.ToValidUTF8(steadyBoundary(body), []byte("\uFFFD")))))
+			r.Body = encode(plainText(Redact(steadyBoundary(body))))
 		}
 	}
 	return r, m.Key(r)
+}
+
+// plainText makes a body that is not JSON fit for a tape. Bytes that are not text cannot be kept
+// there and all turn into the same sign, so a checksum tells two recordings or pictures apart.
+func plainText(body []byte) string {
+	if utf8.Valid(body) {
+		return string(body)
+	}
+	return fmt.Sprintf("%s\n(not all of this is text, sha256 %x)", bytes.ToValidUTF8(body, []byte("\uFFFD")), sha256.Sum256(body))
 }
 
 // steadyBoundary gives a form upload the same boundary every time. Libraries make one up for

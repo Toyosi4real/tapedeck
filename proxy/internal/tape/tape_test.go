@@ -44,6 +44,15 @@ func TestUploadsMatchWhateverBoundaryTheLibraryChose(t *testing.T) {
 	if k1 == k3 {
 		t.Error("two different uploads got the same key")
 	}
+	// Bytes that are not text cannot be told apart by what the tape shows of them.
+	quiet, k4 := m.Prepare("POST", "/v1/audio/transcriptions", "", form("9f1c1bd2c2a94a0cb3a7e0f6", "RIFF\xf1\xf2"))
+	loud, k5 := m.Prepare("POST", "/v1/audio/transcriptions", "", form("9f1c1bd2c2a94a0cb3a7e0f6", "RIFF\xf8"))
+	if k4 == k5 {
+		t.Error("two sounds that differ only in bytes that are not text got the same key")
+	}
+	if m.Key(quiet) != k4 || m.Key(loud) != k5 {
+		t.Error("a stored upload has a different key from the live one")
+	}
 	if !strings.Contains(string(first.Body), `name=\"model\"`) || strings.Contains(string(first.Body), "undici") {
 		t.Errorf("unexpected stored form: %s", first.Body)
 	}
