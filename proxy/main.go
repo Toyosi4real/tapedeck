@@ -38,6 +38,18 @@ func main() {
 	}
 }
 
+// checkPlace catches a port or a folder that cannot work, which would otherwise come out as a
+// message from the operating system about a file the user never named.
+func checkPlace(port int, dir string) error {
+	if port < 0 || port > 65535 {
+		return fmt.Errorf("--port needs a number from 1 to 65535, or 0 for any free one, not %d", port)
+	}
+	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+		return fmt.Errorf("--tapes needs a folder, and %s is a file", dir)
+	}
+	return nil
+}
+
 func run() error {
 	port := flag.Int("port", 4141, "port on this computer, or 0 for any free one")
 	dir := flag.String("tapes", "tapes", "folder that holds the tapes")
@@ -67,6 +79,9 @@ func run() error {
 	// NaN compares false with everything, so it would pass as "no limit" without a word.
 	if math.IsNaN(*limit) || math.IsInf(*limit, 0) || math.IsNaN(*speed) || math.IsInf(*speed, 0) {
 		return errors.New("--budget and --speed need ordinary numbers, not NaN or Inf")
+	}
+	if err := checkPlace(*port, *dir); err != nil {
+		return err
 	}
 	upstreams := map[string]*url.URL{}
 	for _, u := range append([]string{"anthropic=https://api.anthropic.com", "openai=https://api.openai.com"}, upstream...) {
