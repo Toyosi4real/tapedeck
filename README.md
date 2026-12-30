@@ -192,7 +192,7 @@ npx tapedeck-tools diff old.json new.json  # what changed between two recordings
 
 ## How requests are matched
 
-A request matches a recording when its method, path and JSON body are the same. Field order and spacing do not matter. Use `--ignore metadata.user_id` for fields that change on every run. If a request was recorded several times, a session gets the answers in order and then keeps getting the last one.
+A request matches a recording when its method, path and JSON body are the same. Field order and spacing do not matter. A form upload, such as a file or audio, matches when its fields and contents are the same. Use `--ignore metadata.user_id` for fields that change on every run. If a request was recorded several times, a session gets the answers in order and then keeps getting the last one.
 
 Every response says where it came from in its `X-Tapedeck` header: `live` from the provider, `replay` from a tape, `fault` for a fault that Tapedeck made up, and `refused` when Tapedeck stopped the call itself, for want of a recording or because of the spending limit. A test can read it to be sure that nothing reached the provider.
 

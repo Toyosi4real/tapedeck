@@ -28,6 +28,32 @@ func TestKeyIgnoresOrderSpacingAndSecrets(t *testing.T) {
 	}
 }
 
+func TestUploadsMatchWhateverBoundaryTheLibraryChose(t *testing.T) {
+	m := Matcher{}
+	form := func(boundary, text string) []byte {
+		return []byte("--" + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--" + boundary +
+			"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n" + text + "\xff\xfe\r\n--" + boundary + "--\r\n")
+	}
+	// Libraries make up a new boundary for every request.
+	first, k1 := m.Prepare("POST", "/v1/audio/transcriptions", "", form("----formdata-undici-012345678901", "RIFF one"))
+	_, k2 := m.Prepare("POST", "/v1/audio/transcriptions", "", form("9f1c1bd2c2a94a0cb3a7e0f6", "RIFF one"))
+	_, k3 := m.Prepare("POST", "/v1/audio/transcriptions", "", form("9f1c1bd2c2a94a0cb3a7e0f6", "RIFF two"))
+	if k1 != k2 {
+		t.Error("the same upload got another key when its boundary changed")
+	}
+	if k1 == k3 {
+		t.Error("two different uploads got the same key")
+	}
+	if !strings.Contains(string(first.Body), `name=\"model\"`) || strings.Contains(string(first.Body), "undici") {
+		t.Errorf("unexpected stored form: %s", first.Body)
+	}
+	// Text that only looks like the start of a form is left as it is.
+	plain, _ := m.Prepare("POST", "/v1", "", []byte("--verbose\nis an option"))
+	if string(plain.Body) != `"--verbose\nis an option"` {
+		t.Errorf("plain text was changed: %s", plain.Body)
+	}
+}
+
 func TestRedactLeavesOrdinaryWordsAlone(t *testing.T) {
 	for _, text := range []string{"open the task-management-system-design doc", "see risk-assessment-framework-2026", "a short sk-key"} {
 		if got := string(Redact([]byte(text))); got != text {

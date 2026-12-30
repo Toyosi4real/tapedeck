@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -34,10 +35,24 @@ func (m Matcher) Prepare(method, path, rawQuery string, body []byte) (Request, s
 		if v, err := decode(Redact(body)); err == nil {
 			r.Body = encode(v)
 		} else {
-			r.Body = encode(string(Redact(bytes.ToValidUTF8(body, []byte("\uFFFD")))))
+			r.Body = encode(string(Redact(bytes.ToValidUTF8(steadyBoundary(body), []byte("\uFFFD")))))
 		}
 	}
 	return r, m.Key(r)
+}
+
+// steadyBoundary gives a form upload the same boundary every time. Libraries make one up for
+// each request, so without this a file or audio upload would never match its recording.
+func steadyBoundary(body []byte) []byte {
+	end := bytes.IndexAny(body, "\r\n")
+	if !bytes.HasPrefix(body, []byte("--")) || end < 3 || end > 72 { // a boundary has up to 70 characters
+		return body
+	}
+	boundary := body[2:end]
+	if !bytes.HasSuffix(bytes.TrimRight(body, "\r\n"), slices.Concat([]byte("--"), boundary, []byte("--"))) {
+		return body
+	}
+	return bytes.ReplaceAll(body, boundary, []byte("tapedeck-form-boundary"))
 }
 
 func (m Matcher) Key(r Request) string {
