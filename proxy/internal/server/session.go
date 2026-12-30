@@ -42,6 +42,7 @@ type session struct {
 
 	mu    sync.Mutex
 	calls []*tape.Call   // what is on the tape, or in record mode what is new
+	keys  []string       // the key of each call, worked out once and not on every request
 	place map[string]int // how often each key has been asked for
 	used  map[*tape.Call]bool
 }
@@ -69,10 +70,15 @@ func newSession(name string, mode Mode, lib *tape.Library, plan *fault.Plan) (*s
 func (s *session) find(key string, m tape.Matcher, take bool) *tape.Call {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Worked out again and not read from the tape, so a new --ignore applies to old tapes. Once
+	// is enough: a key means reading the whole prompt, and long tapes have many long prompts.
+	for len(s.keys) < len(s.calls) {
+		s.keys = append(s.keys, m.Key(s.calls[len(s.keys)].Request))
+	}
 	var last *tape.Call
 	n := 0
-	for _, c := range s.calls {
-		if m.Key(c.Request) != key { // worked out again, so a new --ignore applies to old tapes
+	for i, c := range s.calls {
+		if s.keys[i] != key {
 			continue
 		}
 		last = c
