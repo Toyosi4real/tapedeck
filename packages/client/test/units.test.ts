@@ -87,6 +87,15 @@ test('finds secrets even when they were streamed in pieces', () => {
   assert.deepEqual(checkTape(tape).map((p) => [p.call, p.text.split(':')[0]]), [[1, 'looks like it contains a secret'], [2, 'contains an email address'], [4, 'recorded an error (HTTP 400)']]);
 });
 
+test('finds a secret or an address on a line of its own', () => {
+  // In JSON the line break before it is written \n, and that n is not part of the word that follows.
+  const content = 'my key:\nsk-ant-api03-abcdefghijklmnop\njo@company.com';
+  const wanted = ['looks like it contains a secret: sk-ant-...', 'contains an email address: jo@company.com'];
+  for (const c of [call({ request: { method: 'POST', path: '/', body: { content } } }), call({ response: { status: 200, contentType: 'application/json', chunks: [{ atMs: 0, text: JSON.stringify({ note: content }) }] } })]) {
+    assert.deepEqual(checkTape({ version: 1, calls: [c] }).map((p) => p.text), wanted);
+  }
+});
+
 test('does not take git addresses or image names for email addresses', () => {
   const said = (content: string) => checkTape({ version: 1, calls: [call({ request: { method: 'POST', path: '/', body: { content } } })] }).map((p) => p.text);
   for (const fine of ['git clone git@github.com:acme/app.git', 'origin git@git.acme.co.uk:team/app (fetch)', 'use logo@2x.png and icon@3x.webp', 'npm install react@19.3.0']) assert.deepEqual(said(fine), [], fine);

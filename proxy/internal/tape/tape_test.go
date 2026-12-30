@@ -64,6 +64,9 @@ func TestRedactLeavesOrdinaryWordsAlone(t *testing.T) {
 		`{"api_key":"` + secret + `"}`: `{"api_key":"[redacted]"}`,
 		"key=" + secret + " and more":  "key=[redacted] and more",
 		secret:                         "[redacted]",
+		// In JSON a key on its own line follows an escape that ends in a letter.
+		`{"content":"my key:\n` + secret + `\nthanks"}`: `{"content":"my key:\n[redacted]\nthanks"}`,
+		`{"content":"\uff1a` + secret + `"}`:            `{"content":"\uff1a[redacted]"}`,
 	} {
 		if got := string(Redact([]byte(text))); got != want {
 			t.Errorf("%q became %q", text, got)
