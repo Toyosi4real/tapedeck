@@ -148,3 +148,21 @@ func TestBudgetHoldsUnderLoad(t *testing.T) {
 		t.Fatalf("%+v after %d calls", got, allowed)
 	}
 }
+
+func TestAPinnedVersionCostsWhatItsModelDoes(t *testing.T) {
+	p := Prices{"small": {Input: 1, Output: 2}, "small-2026-01-02": {Input: 10, Output: 20}}
+	used := &tape.Usage{Input: 1e6}
+	for model, want := range map[string]float64{"small": 1, "small-20260101": 1, "small-2026-08-07": 1, "small-2026-01-02": 10} {
+		if got, ok := p.Cost(model, used); !ok || got != want {
+			t.Errorf("%s costs %v, want %v", model, got, want)
+		}
+		if _, err := p.WorstCase(model, []byte(`{"max_tokens":5}`)); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, model := range []string{"small-2", "small-fast", "small-202601", "-20260101", "20260101"} {
+		if _, ok := p.Cost(model, used); ok {
+			t.Errorf("%s was given the price of another model", model)
+		}
+	}
+}

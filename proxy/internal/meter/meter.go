@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -81,8 +82,21 @@ func (p Price) times(prompt int64) float64 {
 	return 1
 }
 
-func (p Prices) Cost(model string, u *tape.Usage) (float64, bool) {
+// A pinned version of a model, such as claude-haiku-5-5-20261001 or gpt-5-2026-08-07.
+var pinned = regexp.MustCompile(`-(\d{8}|\d{4}-\d{2}-\d{2})$`)
+
+// of finds the price of a model. A pinned version costs what the model does, unless the list
+// gives it a price of its own.
+func (p Prices) of(model string) (Price, bool) {
 	price, ok := p[model]
+	if !ok {
+		price, ok = p[pinned.ReplaceAllString(model, "")]
+	}
+	return price, ok
+}
+
+func (p Prices) Cost(model string, u *tape.Usage) (float64, bool) {
+	price, ok := p.of(model)
 	if !ok || u == nil {
 		return 0, false
 	}
@@ -95,7 +109,7 @@ func (p Prices) Cost(model string, u *tape.Usage) (float64, bool) {
 // WorstCase is the most a request can cost: a token is at least one byte, every input token
 // could be a cache write, and the output can be as long as the request allows.
 func (p Prices) WorstCase(model string, body []byte) (float64, error) {
-	price, ok := p[model]
+	price, ok := p.of(model)
 	if !ok && model == "" {
 		return 0, fmt.Errorf("a spending limit is set, but the request names no model, so its price is not known. Such calls can only pass a Tapedeck that has no spending limit")
 	}
