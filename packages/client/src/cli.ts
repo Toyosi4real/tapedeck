@@ -11,9 +11,9 @@ import { outcomeText, readRequest, readResponse } from './transcript.ts';
 
 const HELP = `Work with Tapedeck tapes.
 
-  tapedeck-tools check [folder]     look for secrets, email addresses and recorded errors
-  tapedeck-tools show <tape>        print the conversations on a tape
-  tapedeck-tools diff <old> <new>   compare two recordings of the same test
+  tapedeck-tools check [folder or tape ...]   look for secrets, email addresses and recorded errors
+  tapedeck-tools show <tape>                  print the conversations on a tape
+  tapedeck-tools diff <old> <new>             compare two recordings of the same test
 `;
 
 // Node's own message for a missing file names a system call, which does not help someone who mistyped a path.
@@ -27,10 +27,16 @@ const clean = (s: string): string => s.replace(/[\u0000-\u0008\u000b-\u001f\u007
 const print = (s = ''): void => { process.stdout.write(`${s}\n`); };
 const indent = (s: string): string => clean(s).split('\n').map((l) => `    ${l}`).join('\n');
 
-async function check(target: string): Promise<number> {
-  const files = (await existing(stat(target), target)).isDirectory() ? (await Array.fromAsync(glob('**/*.tape.json', { cwd: target }))).sort().map((f) => path.join(target, f)) : [target];
+async function tapesIn(target: string): Promise<string[]> {
+  if (!(await existing(stat(target), target)).isDirectory()) return [target];
+  const files = (await Array.fromAsync(glob('**/*.tape.json', { cwd: target }))).sort().map((f) => path.join(target, f));
   // Passing would tell a build that points at the wrong folder that its tapes are clean.
   if (files.length === 0) throw new Error(`There are no tapes in ${target}. Name the folder that holds them`);
+  return files;
+}
+
+async function check(targets: string[]): Promise<number> {
+  const files = [...new Set((await Promise.all(targets.map(tapesIn))).flat().map((f) => path.normalize(f)))];
   let found = 0;
   for (const file of files) {
     // One tape that cannot be read is a problem like any other, and the rest are still checked.
@@ -95,7 +101,7 @@ async function diff(oldFile: string, newFile: string): Promise<number> {
 try {
   // Inside the try, so an option that does not exist is answered in a line and not with a stack trace.
   const { positionals: [command, ...rest], values } = parseArgs({ allowPositionals: true, options: { help: { type: 'boolean', short: 'h' } } });
-  if (command === 'check' && rest.length <= 1) process.exitCode = await check(rest[0] ?? 'tapes');
+  if (command === 'check') process.exitCode = await check(rest.length ? rest : ['tapes']);
   else if (command === 'show' && rest.length === 1) process.exitCode = await show(rest[0]!);
   else if (command === 'diff' && rest.length === 2) process.exitCode = await diff(rest[0]!, rest[1]!);
   else { print(HELP); process.exitCode = values.help ? 0 : 2; }

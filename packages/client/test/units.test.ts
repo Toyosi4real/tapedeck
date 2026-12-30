@@ -210,6 +210,9 @@ test('command line: check, show and diff', async () => {
   assert.equal(damaged.code, 1);
   assert.match(damaged.out, /problem {2}a-broken\.tape\.json is not valid JSON\n/);
   assert.match(damaged.out, /problem {2}c\.tape\.json, call 1: recorded an error \(HTTP 400\)\n4 tapes checked, 2 problems found\n$/);
+  // A hook that runs before a commit names each file that changed. One named twice is checked once.
+  const several = await run('check', 'a.tape.json', 'c.tape.json', './a.tape.json');
+  assert.deepEqual([several.code, several.out], [1, 'problem  c.tape.json, call 1: recorded an error (HTTP 400)\n2 tapes checked, 1 problem found\n']);
   assert.deepEqual([(await run('check', 'a-broken.tape.json')).code, (await run('show', 'a-broken.tape.json')).out], [1, 'a-broken.tape.json is not valid JSON\n']);
   await fs.rm(dir, { recursive: true });
 });

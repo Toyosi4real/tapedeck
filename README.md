@@ -191,6 +191,8 @@ npx tapedeck-tools show polite.tape.json   # read the conversations
 npx tapedeck-tools diff old.json new.json  # what changed between two recordings
 ```
 
+`check` also takes a list of tapes, so a commit hook can give it only the ones that changed. It ends with 1 if it found a problem.
+
 ## How requests are matched
 
 A request matches a recording when its method, path and JSON body are the same. Field order and spacing do not matter. A form upload, such as a file or audio, matches when its fields and contents are the same. Use `--ignore metadata.user_id` for fields that change on every run. If a request was recorded several times, a session gets the answers in order and then keeps getting the last one.
