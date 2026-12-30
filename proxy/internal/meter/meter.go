@@ -99,7 +99,9 @@ func (p Prices) WorstCase(model string, body []byte) (float64, error) {
 	}
 	input := int64(len(body))
 	dearest := max(price.Input, price.CacheWrite5m, price.CacheWrite1h)
-	return (float64(input)*dearest + float64(output*max(r.N, 1))*price.Output) * price.times(input) / 1e6, nil
+	// Multiplied as fractions: as whole numbers a huge max_tokens times n wraps round to a negative
+	// amount, and a negative reservation would hand back part of the limit.
+	return (float64(input)*dearest + float64(output)*float64(max(r.N, 1))*price.Output) * price.times(input) / 1e6, nil
 }
 
 // Budget never lets calls that run at the same time spend more than the limit together:

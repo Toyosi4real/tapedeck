@@ -56,6 +56,12 @@ func TestPrices(t *testing.T) {
 	if _, err := p.WorstCase("claude-opus-5-6", []byte(`{}`)); err == nil {
 		t.Error("unlimited output passed the limit check")
 	}
+	// Multiplied as whole numbers these wrap round to a negative amount, which would free up the limit.
+	for _, body := range []string{`{"max_tokens":4611686018427387904,"n":2}`, `{"max_tokens":3,"n":4611686018427387904}`} {
+		if got, err := p.WorstCase("claude-opus-5-6", []byte(body)); err != nil || got < 1e12 {
+			t.Errorf("%s: worst case %v, %v", body, got, err)
+		}
+	}
 }
 
 func TestPriceFilesAddModelsAndAreChecked(t *testing.T) {
