@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { money } from '../src/money.ts';
-import { checkTape, defaultMode, describeResilience, diffJson, diffWords, faultPlan, parseTape, readRequest, readResponse, repeatHint, type Call, type Resilience, type Tape } from '../src/index.ts';
+import { checkTape, defaultMode, describeResilience, diffJson, diffWords, faultPlan, outcomeText, parseTape, readRequest, readResponse, repeatHint, type Call, type Resilience, type Tape } from '../src/index.ts';
 
 const call = (over: Partial<Call> = {}): Call => ({ key: 'k', at: '2026-01-01T00:00:00Z', provider: 'anthropic', request: { method: 'POST', path: '/v1/messages', body: {} }, response: { status: 200, contentType: 'application/json', chunks: [] }, ...over });
 const stream = (...events: object[]) => ({ status: 200, contentType: 'text/event-stream', chunks: events.map((e, i) => ({ atMs: i * 10, text: `data: ${JSON.stringify(e)}\n\n` })) });
@@ -50,6 +50,13 @@ test('reads refusals, reasoning and unfinished answers from OpenAI', () => {
   const failed = readResponse(stream({ type: 'response.failed', response: { status: 'failed', error: { code: 'server_error', message: 'The model failed.' } } }));
   assert.deepEqual([failed.stopReason, failed.error], ['failed', 'The model failed.']);
   assert.equal(whole({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] }).stopReason, 'max_output_tokens');
+});
+
+test('an answer that is only an error still has something to compare', () => {
+  const refused = (message: string) => ({ status: 400, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }) }] });
+  assert.equal(outcomeText(refused('max_tokens is too large')), 'max_tokens is too large');
+  assert.notEqual(outcomeText(refused('max_tokens is too large')), outcomeText(refused('no such model')));
+  assert.equal(outcomeText(stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Half an ans' } }, { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })), 'Half an ans\nOverloaded');
 });
 
 test('compares JSON and text', () => {

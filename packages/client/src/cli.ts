@@ -6,7 +6,7 @@ import { checkTape } from './check.ts';
 import { diffJson, diffWords } from './diff.ts';
 import { money } from './money.ts';
 import { parseTape, type Tape } from './tape.ts';
-import { answerText, readRequest, readResponse } from './transcript.ts';
+import { outcomeText, readRequest, readResponse } from './transcript.ts';
 
 const HELP = `Work with Tapedeck tapes.
 
@@ -62,8 +62,7 @@ async function diff(oldFile: string, newFile: string): Promise<number> {
     if (!x || !y) { changed++; print(`Call ${i + 1} is only in ${x ? oldFile : newFile}`); continue; }
     const request = diffJson(x.request as never, y.request as never);
     // An answer that is an error has no text, so the error itself is what gets compared.
-    const said = (call: typeof x): string => [answerText(call.response), readResponse(call.response).error ?? ''].filter(Boolean).join('\n');
-    const [before, after] = [said(x), said(y)];
+    const [before, after] = [outcomeText(x.response), outcomeText(y.response)];
     if (request.length === 0 && before === after && x.response.status === y.response.status) continue;
     changed++;
     print(styleText('bold', `Call ${i + 1}`));

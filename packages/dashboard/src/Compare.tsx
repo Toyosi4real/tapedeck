@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { diffJson, diffWords } from '../../client/src/diff.ts';
-import { answerText } from '../../client/src/transcript.ts';
+import { outcomeText } from '../../client/src/transcript.ts';
 import type { Json } from '../../client/src/tape.ts';
 import type { Recording } from './api.ts';
 import { count, money, ms } from './format.ts';
@@ -31,7 +31,7 @@ function Race({ calls }: { calls: Recording[] }) {
 
 export function Compare({ before, after, onClose }: { before: Recording; after: Recording; onClose(): void }) {
   const request = useMemo(() => diffJson(before.request.body, after.request.body), [before, after]);
-  const words = useMemo(() => diffWords(answerText(before.response), answerText(after.response)), [before, after]);
+  const words = useMemo(() => diffWords(outcomeText(before.response), outcomeText(after.response)), [before, after]);
   const row = (name: string, read: (r: Recording) => string) => <tr><th scope="row">{name}</th><td>{read(before)}</td><td>{read(after)}</td></tr>;
   return (
     <article>
@@ -42,6 +42,7 @@ export function Compare({ before, after, onClose }: { before: Recording; after: 
           <thead><tr><td /><th scope="col">{before.title}</th><th scope="col">{after.title}</th></tr></thead>
           <tbody>
             {row('Model', (r) => r.model || 'not given')}
+            {before.response.status !== after.response.status && row('Status', (r) => `HTTP ${r.response.status}`)}
             {row('Tokens out', (r) => (r.usage ? count(r.usage.output) : 'unknown'))}
             {row('Cost', (r) => (r.costUsd === null ? 'unknown' : money(r.costUsd)))}
           </tbody>

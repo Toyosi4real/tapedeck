@@ -168,3 +168,7 @@ export function readResponse(response: TapeResponse, untilMs = Infinity): Answer
 
 export const answerText = (response: TapeResponse): string =>
   readResponse(response).turn.parts.map((p) => (p.kind === 'tool_call' ? `${p.name ?? 'tool'}(${p.text})` : p.text)).join('\n');
+
+/** What the app got back: the answer, and the error if the provider sent one. An error alone has no answer text. */
+export const outcomeText = (response: TapeResponse): string =>
+  [answerText(response), readResponse(response).error ?? ''].filter(Boolean).join('\n');
