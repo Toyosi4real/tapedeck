@@ -79,14 +79,18 @@ export function* events(text: string): Generator<{ [key: string]: Json }> {
 
 const errorOf = (v: Json | undefined): string | null => (isObject(v) ? str(v.message) || str(v.type) : str(v)) || null;
 
+/** How an OpenAI response ended. One that was cut short says why, which is worth more than "incomplete". */
+const endOf = (response: { [key: string]: Json }): string | null =>
+  (isObject(response.incomplete_details) ? str(response.incomplete_details.reason) : '') || str(response.status) || null;
+
 function readWhole(body: { [key: string]: Json }): Answer {
   const choice = list(body.choices)[0];
   if (isObject(choice)) {
     const m = isObject(choice.message) ? choice.message : {};
-    return { turn: { role: 'assistant', parts: [...content(m.content), ...toolCalls(m.tool_calls)] }, stopReason: str(choice.finish_reason) || null, error: errorOf(body.error) };
+    return { turn: { role: 'assistant', parts: [...content(m.content), ...content(m.refusal), ...toolCalls(m.tool_calls)] }, stopReason: str(choice.finish_reason) || null, error: errorOf(body.error) };
   }
   if (Array.isArray(body.output)) {
-    return { turn: { role: 'assistant', parts: body.output.flatMap((v) => item(v)?.parts ?? []) }, stopReason: str(body.status) || null, error: errorOf(body.error) };
+    return { turn: { role: 'assistant', parts: body.output.flatMap((v) => item(v)?.parts ?? []) }, stopReason: endOf(body), error: errorOf(body.error) };
   }
   return { turn: { role: 'assistant', parts: content(body.content) }, stopReason: str(body.stop_reason) || null, error: errorOf(body.error) };
 }
@@ -123,14 +127,20 @@ function readStream(text: string): Answer {
       grow(`o${str(e.output_index)}`, 'tool_call', '', str(e.item.name));
     } else if (e.type === 'response.function_call_arguments.delta') {
       grow(`o${str(e.output_index)}`, 'tool_call', str(e.delta));
-    } else if (e.type === 'response.completed' && isObject(e.response)) {
-      stopReason = str(e.response.status) || null;
+    } else if (e.type === 'response.refusal.delta') {
+      grow(`o${str(e.output_index)}.${str(e.content_index)}`, 'text', str(e.delta));
+    } else if (e.type === 'response.reasoning_summary_text.delta') {
+      grow(`o${str(e.output_index)}.s${str(e.summary_index)}`, 'thinking', str(e.delta));
+    } else if ((e.type === 'response.completed' || e.type === 'response.incomplete' || e.type === 'response.failed') && isObject(e.response)) {
+      stopReason = endOf(e.response);
+      error = errorOf(e.response.error) ?? error;
     }
     const choice = list(e.choices)[0]; // OpenAI Chat Completions
     if (isObject(choice)) {
       stopReason = str(choice.finish_reason) || stopReason;
       const d = isObject(choice.delta) ? choice.delta : {};
       if (typeof d.content === 'string' && d.content) grow('text', 'text', d.content);
+      if (typeof d.refusal === 'string' && d.refusal) grow('refusal', 'text', d.refusal);
       for (const c of list(d.tool_calls).filter(isObject)) {
         const f = isObject(c.function) ? c.function : {};
         grow(`t${str(c.index)}`, 'tool_call', str(f.arguments), str(f.name));

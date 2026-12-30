@@ -35,6 +35,23 @@ test('reads streams part way through, and tool calls that arrive mixed together'
   assert.equal(readResponse(stream({ type: 'error', error: { type: 'overloaded_error', message: 'Busy' } })).error, 'Busy');
 });
 
+test('reads refusals, reasoning and unfinished answers from OpenAI', () => {
+  const whole = (body: object) => readResponse({ status: 200, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify(body) }] });
+  assert.deepEqual(whole({ choices: [{ message: { role: 'assistant', content: null, refusal: 'I cannot help with that.' }, finish_reason: 'stop' }] }).turn.parts, [{ kind: 'text', text: 'I cannot help with that.' }]);
+  const chat = stream({ choices: [{ delta: { refusal: 'I cannot ' } }] }, { choices: [{ delta: { refusal: 'help.' }, finish_reason: 'stop' }] });
+  assert.deepEqual(readResponse(chat).turn.parts, [{ kind: 'text', text: 'I cannot help.' }]);
+  const responses = stream(
+    { type: 'response.reasoning_summary_text.delta', output_index: 0, summary_index: 0, delta: 'Weighing ' },
+    { type: 'response.reasoning_summary_text.delta', output_index: 0, summary_index: 0, delta: 'it up.' },
+    { type: 'response.refusal.delta', output_index: 1, content_index: 0, delta: 'No.' },
+    { type: 'response.incomplete', response: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } } },
+  );
+  assert.deepEqual(readResponse(responses), { turn: { role: 'assistant', parts: [{ kind: 'thinking', text: 'Weighing it up.' }, { kind: 'text', text: 'No.' }] }, stopReason: 'max_output_tokens', error: null });
+  const failed = readResponse(stream({ type: 'response.failed', response: { status: 'failed', error: { code: 'server_error', message: 'The model failed.' } } }));
+  assert.deepEqual([failed.stopReason, failed.error], ['failed', 'The model failed.']);
+  assert.equal(whole({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] }).stopReason, 'max_output_tokens');
+});
+
 test('compares JSON and text', () => {
   assert.deepEqual(diffJson({ a: [1, { b: 2 }], c: 1 }, { a: [1, { b: 3 }, 4], c: 1 }).map((d) => d.path), ['a[1].b', 'a[2]']);
   assert.deepEqual(diffJson({ a: null }, {}), [{ path: 'a', before: null, after: undefined }]);
