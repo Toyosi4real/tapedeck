@@ -179,6 +179,13 @@ test('command line: check, show and diff', async () => {
   assert.match(show.out, / {2}\$0\.00000042$/m, 'a tiny cost was rounded away');
   assert.ok(!show.out.includes('\u001b[31m'), 'terminal codes from a tape were printed');
   assert.match(diff.out, /\[-red-\]\{\+blue\+\} car/);
+  // Tokens and the reason it stopped explain a cost and an answer that ends too early.
+  const cut = { status: 200, contentType: 'application/json', chunks: [{ atMs: 1, text: '{"content":[{"type":"text","text":"Once upon"}],"stop_reason":"max_tokens"}' }] };
+  await fs.writeFile(path.join(dir, 'u.tape.json'), JSON.stringify({ version: 1, calls: [call({ usage: { input: 200, output: 1500, cacheRead: 1000, cacheWrite5m: 34 }, response: cut }), call({ response: { status: 404, chunks: [] } })] }));
+  const used = (await run('show', 'u.tape.json')).out;
+  assert.match(used, /^Call 1 {2}\/v1\/messages\n {2}1,234 tokens in \(1,000 from cache\), 1,500 out, stopped because max tokens\n/);
+  assert.match(used, /^Call 2 {2}\/v1\/messages\n {2}HTTP 404\n/m);
+  await fs.rm(path.join(dir, 'u.tape.json'));
   // A call added at the start does not make the calls after it look changed.
   await fs.writeFile(path.join(dir, 'd.tape.json'), JSON.stringify({ version: 1, calls: [call({ key: 'new' }), answer('blue car')] }));
   const moved = await run('diff', 'a.tape.json', 'd.tape.json');

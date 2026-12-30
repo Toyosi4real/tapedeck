@@ -6,7 +6,7 @@ import { alignCalls } from './align.ts';
 import { checkTape } from './check.ts';
 import { diffJson, diffWords } from './diff.ts';
 import { money } from './money.ts';
-import { parseTape, type Tape } from './tape.ts';
+import { parseTape, type Call, type Tape } from './tape.ts';
 import { outcomeText, readRequest, readResponse } from './transcript.ts';
 
 const HELP = `Work with Tapedeck tapes.
@@ -42,11 +42,26 @@ async function check(target: string): Promise<number> {
   return found > 0 ? 1 : 0;
 }
 
+/** What a call used and how it ended, as far as the tape tells. */
+function facts({ usage, response }: Call, stopReason: string | null): string {
+  const n = (tokens: number): string => tokens.toLocaleString('en');
+  const said: string[] = [];
+  if (response.status >= 400) said.push(`HTTP ${response.status}`);
+  if (usage) {
+    const cached = usage.cacheRead ? ` (${n(usage.cacheRead)} from cache)` : '';
+    said.push(`${n(usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite5m ?? 0) + (usage.cacheWrite1h ?? 0))} tokens in${cached}, ${n(usage.output)} out`);
+  }
+  if (stopReason) said.push(`stopped because ${clean(stopReason).replaceAll('_', ' ')}`);
+  return said.join(', ');
+}
+
 async function show(file: string): Promise<number> {
   for (const [i, call] of (await load(file)).calls.entries()) {
     const { system, turns } = readRequest(call.request);
     const answer = readResponse(call.response);
     print(styleText('bold', `Call ${i + 1}  ${clean(call.model ?? call.request.path)}`) + (call.costUsd === undefined ? '' : `  ${money(call.costUsd)}`));
+    const about = facts(call, answer.stopReason);
+    if (about) print(`  ${about}`);
     if (system) print(`  system\n${indent(system)}`);
     for (const turn of [...turns, answer.turn]) for (const p of turn.parts) print(`  ${clean(turn.role)}${p.kind === 'text' ? '' : ` (${p.kind.replace('_', ' ')}${p.name ? ` ${clean(p.name)}` : ''})`}\n${indent(p.text)}`);
     if (answer.error) print(styleText('red', `  error\n${indent(answer.error)}`));
