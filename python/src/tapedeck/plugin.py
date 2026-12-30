@@ -24,6 +24,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addini("tapedeck_upstreams", "extra providers, one name=url on each line", type="linelist", default=[])
     parser.addini("tapedeck_budget", "most to spend in dollars before calls are refused", default="")
     parser.addini("tapedeck_prices", "JSON file with the prices of more models, for the spending limit", default="")
+    parser.addini("tapedeck_speed", "how fast streams are replayed: 1 is as recorded, and 0 does not wait", default="")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -38,6 +39,14 @@ def pytest_runtest_makereport(item: pytest.Item, call: "pytest.CallInfo[None]") 
     return report
 
 
+def _number(config: pytest.Config, setting: str, needed: str) -> "float | None":
+    text = config.getini(setting)
+    try:
+        return float(text) if text else None
+    except ValueError:
+        raise pytest.UsageError(f"{setting} needs {needed}, not {text!r}") from None
+
+
 @pytest.fixture(scope="session")
 def tapedeck(pytestconfig: pytest.Config) -> Iterator[Tapedeck]:
     """The proxy, shared by the whole test run."""
@@ -48,18 +57,15 @@ def tapedeck(pytestconfig: pytest.Config) -> Iterator[Tapedeck]:
         if not found:
             raise pytest.UsageError(f"tapedeck_upstreams needs name=url on each line, not {line!r}")
         upstreams[name.strip()] = url.strip()
-    budget = pytestconfig.getini("tapedeck_budget")
-    try:
-        budget_usd = float(budget) if budget else None
-    except ValueError:
-        raise pytest.UsageError(f"tapedeck_budget needs a number of dollars, not {budget!r}") from None
+    budget_usd = _number(pytestconfig, "tapedeck_budget", "a number of dollars")
+    speed = _number(pytestconfig, "tapedeck_speed", "a number, such as 1 for as recorded")
     prices = pytestconfig.getini("tapedeck_prices")
     if prices:
         prices = str(Path(pytestconfig.rootpath, prices))
         if not Path(prices).is_file():
             raise pytest.UsageError(f"tapedeck_prices names a file that does not exist: {prices}")
     try:
-        deck = Tapedeck(str(folder), ignore=pytestconfig.getini("tapedeck_ignore"), upstreams=upstreams, budget_usd=budget_usd, prices=prices or None)
+        deck = Tapedeck(str(folder), ignore=pytestconfig.getini("tapedeck_ignore"), upstreams=upstreams, budget_usd=budget_usd, prices=prices or None, speed=speed)
     except TapedeckError as error:
         raise pytest.UsageError(str(error)) from None
     with deck:

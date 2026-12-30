@@ -123,6 +123,7 @@ Settings go in the `[pytest]` section of `pytest.ini`, and `--tapedeck-mode` set
 | `tapedeck_upstreams` | extra providers, one `name=url` on each line |
 | `tapedeck_budget` | most to spend in dollars before calls are refused |
 | `tapedeck_prices` | JSON file with the prices of more models, which the limit needs for every model it lets through |
+| `tapedeck_speed` | how fast streams are replayed: `1` is as recorded, and `0`, the default, does not wait |
 
 ## Rehearse a bad day
 

@@ -126,6 +126,8 @@ def test_a_test_can_insist_that_every_recording_is_used(project, provider):
     [
         ("tapedeck_upstreams = anthropic", "tapedeck_upstreams needs name=url on each line, not 'anthropic'"),
         ("tapedeck_budget = five", "tapedeck_budget needs a number of dollars, not 'five'"),
+        ("tapedeck_speed = fast", "tapedeck_speed needs a number, such as 1 for as recorded, not 'fast'"),
+        ("tapedeck_speed = -1", "--budget and --speed cannot be negative"),
     ],
 )
 def test_settings_with_mistakes_are_explained(project, provider, pytester, setting, message):
@@ -161,6 +163,19 @@ def test_a(tape):
     assert provider.calls == 0
     pytester.path.joinpath("prices.json").write_text('{"my-model": {"input": 1, "output": 2}}')
     project(code).assert_outcomes(passed=1)
+    assert provider.calls == 1
+
+
+def test_streams_can_be_replayed_at_the_speed_they_were_recorded(project, provider, pytester):
+    code = "import time\ndef test_a(ask):\n    started = time.monotonic()\n    assert ask() == 1\n    assert {}"
+    project(code.format("True")).assert_outcomes(passed=1)
+    file = pytester.path / "tapes/test_app/test_a.tape.json"
+    recording = json.loads(file.read_text())
+    recording["calls"][0]["response"]["chunks"][0]["atMs"] = 800
+    file.write_text(json.dumps(recording))
+    project(code.format("time.monotonic() - started < 0.4")).assert_outcomes(passed=1)
+    pytester.makeini(f"[pytest]\ntapedeck_upstreams = anthropic=http://127.0.0.1:{provider.server_port}\ntapedeck_speed = 2\n")
+    project(code.format("0.4 <= time.monotonic() - started < 0.8")).assert_outcomes(passed=1)
     assert provider.calls == 1
 
 
