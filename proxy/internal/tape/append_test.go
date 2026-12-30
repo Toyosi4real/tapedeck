@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,5 +69,59 @@ func BenchmarkAppendToALongTape(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestTheListFollowsTapesThatChange(t *testing.T) {
+	dir := t.TempDir()
+	l := NewLibrary(dir)
+	expect := func(want ...Info) {
+		t.Helper()
+		for range 2 { // the second time comes from what was remembered
+			if got, err := l.List(); err != nil || !slices.Equal(got, want) {
+				t.Fatalf("got %+v, want %+v (%v)", got, want, err)
+			}
+		}
+	}
+	for _, name := range []string{"a", "b"} {
+		if err := l.Append(name, recorded(1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect(Info{Name: "a", Calls: 1}, Info{Name: "b", Calls: 1})
+	if err := l.Append("a", recorded(2)); err != nil {
+		t.Fatal(err)
+	}
+	expect(Info{Name: "a", Calls: 2}, Info{Name: "b", Calls: 1})
+	if err := os.WriteFile(filepath.Join(dir, "b.tape.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	expect(Info{Name: "a", Calls: 2}, Info{Name: "b", Error: "tape b is damaged: unexpected end of JSON input"})
+	if err := os.Remove(filepath.Join(dir, "b.tape.json")); err != nil {
+		t.Fatal(err)
+	}
+	expect(Info{Name: "a", Calls: 2})
+}
+
+func BenchmarkListAfterOneCall(b *testing.B) {
+	l := NewLibrary(b.TempDir())
+	calls := make([]*Call, 100)
+	for i := range calls {
+		calls[i] = recorded(i)
+	}
+	for i := range 50 {
+		if err := l.Record(fmt.Sprint("tape-", i), calls); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for i := 0; b.Loop(); i++ {
+		b.StopTimer()
+		if err := l.Record("small", calls[:1+i%2]); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		if _, err := l.List(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

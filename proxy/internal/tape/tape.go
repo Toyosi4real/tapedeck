@@ -135,10 +135,17 @@ type Library struct {
 	// written is each tape's file as this library last left it. While it is still that file, a
 	// call can be added to the end without reading the rest.
 	written map[string]os.FileInfo
+	// listed is what List found in each file, so only the tapes that changed are read again.
+	listed map[string]listing
+}
+
+type listing struct {
+	file os.FileInfo
+	info Info
 }
 
 func NewLibrary(dir string) *Library {
-	return &Library{dir: dir, recorded: map[string]bool{}, written: map[string]os.FileInfo{}}
+	return &Library{dir: dir, recorded: map[string]bool{}, written: map[string]os.FileInfo{}, listed: map[string]listing{}}
 }
 
 // unchanged reports whether a file is still the one that was seen before.
@@ -346,8 +353,11 @@ type Info struct {
 	Error string `json:"error,omitempty"`
 }
 
+// List names every tape and counts its calls. The dashboard asks after each call that finishes,
+// so a tape that has not changed since the last time is not read again.
 func (l *Library) List() ([]Info, error) {
 	infos := []Info{}
+	listed := map[string]listing{}
 	err := filepath.WalkDir(l.dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -360,15 +370,25 @@ func (l *Library) List() ([]Info, error) {
 		if d.IsDir() || !ok || !nameRule.MatchString(name) {
 			return nil
 		}
-		info := Info{Name: name}
-		if t, err := l.Load(name); err != nil {
-			info.Error = err.Error()
-		} else {
-			info.Calls = len(t.Calls)
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		file, statErr := os.Stat(path)
+		found := l.listed[name]
+		if statErr != nil || !unchanged(found.file, file) {
+			found = listing{file, Info{Name: name}}
+			if t, err := l.load(name); err != nil {
+				found.info.Error = err.Error()
+			} else {
+				found.info.Calls = len(t.Calls)
+			}
 		}
-		infos = append(infos, info)
+		listed[name] = found
+		infos = append(infos, found.info)
 		return nil
 	})
+	l.mu.Lock()
+	l.listed = listed // tapes that were deleted are forgotten
+	l.mu.Unlock()
 	sort.Slice(infos, func(i, j int) bool { return infos[i].Name < infos[j].Name })
 	return infos, err
 }
