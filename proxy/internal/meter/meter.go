@@ -5,6 +5,7 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -148,7 +149,17 @@ func (b *Budget) Reserve(amount float64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.limit > 0 && b.spent+b.reserved+amount > b.limit {
-		return fmt.Errorf("it could cost up to $%.4f, but only $%.4f of the $%g limit is free", amount, max(0, b.limit-b.spent-b.reserved), b.limit)
+		msg := fmt.Sprintf("it could cost up to $%.4f, but only $%.4f of the $%g limit is free", amount, max(0, b.limit-b.spent-b.reserved), b.limit)
+		// What to do depends on where the money is: held money comes back, spent money does not.
+		switch {
+		case amount > b.limit:
+			msg += ". That is more than the whole limit. The worst case follows max_tokens, so lower that or raise the limit"
+		case b.reserved > 0 && b.spent+amount <= b.limit:
+			msg += fmt.Sprintf(". $%.4f is held for calls that are still running, so it may fit once they finish", b.reserved)
+		default:
+			msg += fmt.Sprintf(". $%.4f is spent. Raise the limit, or lower max_tokens to make the worst case smaller", b.spent)
+		}
+		return errors.New(msg)
 	}
 	b.reserved += amount
 	return nil
