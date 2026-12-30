@@ -69,7 +69,7 @@ If long prompts cost more, add `"longAbove": 200000, "longTimes": 2` to charge t
 
 ## Use it in tests
 
-Set `TAPEDECK_BIN` to the path of `bin/tapedeck`. Tests use `auto` mode, or `replay` when `CI` is set. `TAPEDECK_MODE` overrides both.
+Set `TAPEDECK_BIN` to the path of `bin/tapedeck`. Tests use `auto` mode, or `replay` when `CI` is set to anything but `0` or `false`. `TAPEDECK_MODE` overrides both.
 
 **TypeScript**
 

@@ -21,7 +21,9 @@ class TapedeckError(Exception):
 
 def default_mode(env: Mapping[str, str] = os.environ) -> str:
     """`$TAPEDECK_MODE` if set, otherwise `replay` in CI and `auto` elsewhere."""
-    mode = env.get("TAPEDECK_MODE") or ("replay" if env.get("CI") else "auto")
+    # Some tools set CI=false or CI=0 on a developer's machine, and that is not a CI run.
+    in_ci = env.get("CI", "").lower() not in ("", "0", "false")
+    mode = env.get("TAPEDECK_MODE") or ("replay" if in_ci else "auto")
     if mode not in MODES:
         raise TapedeckError(f"TAPEDECK_MODE is {mode!r}. Use auto, replay, record or pass.")
     return mode

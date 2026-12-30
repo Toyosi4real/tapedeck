@@ -52,7 +52,8 @@ export interface TapeOptions {
 
 export const defaultMode = (env: NodeJS.ProcessEnv = process.env): Mode => {
   const wanted = env.TAPEDECK_MODE;
-  if (!wanted) return env.CI ? 'replay' : 'auto';
+  // Some tools set CI=false or CI=0 on a developer's machine, and that is not a CI run.
+  if (!wanted) return env.CI && !['0', 'false'].includes(env.CI.toLowerCase()) ? 'replay' : 'auto';
   if (!['auto', 'replay', 'record', 'pass'].includes(wanted)) throw new Error(`TAPEDECK_MODE is "${wanted}". Use auto, replay, record or pass.`);
   return wanted as Mode;
 };

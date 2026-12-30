@@ -73,6 +73,7 @@ test('refuses files that are not tapes, and unknown modes', () => {
   assert.equal(parseTape(JSON.stringify({ version: 1, calls: [call()] })).calls.length, 1);
   assert.equal(defaultMode({ CI: 'true' }), 'replay');
   assert.equal(defaultMode({}), 'auto');
+  for (const off of ['', '0', 'false', 'False']) assert.equal(defaultMode({ CI: off }), 'auto', `CI=${off} was taken for a CI run`);
   assert.throws(() => defaultMode({ TAPEDECK_MODE: 'reply' }), /Use auto/);
 });
 

@@ -226,5 +226,7 @@ def test_errors_are_clear(tmp_path):
     with pytest.raises(TapedeckError, match="is not answering. It may have stopped"):
         deck.session("a", "auto")
     assert default_mode({"CI": "1"}) == "replay"
+    assert [default_mode({"CI": off}) for off in ("", "0", "false", "False")] == ["auto"] * 4
+    assert default_mode({}) == "auto"
     with pytest.raises(TapedeckError, match="Use auto"):
         default_mode({"TAPEDECK_MODE": "reply"})
