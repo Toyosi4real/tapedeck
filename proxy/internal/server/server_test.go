@@ -398,6 +398,30 @@ func TestUnknownProvidersAreNamed(t *testing.T) {
 	}
 }
 
+func TestASlashInsideANameReachesTheProviderAsItWasSent(t *testing.T) {
+	r := setup(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, r.URL.EscapedPath()) }, func(c *Config) {
+		c.Upstreams["based"] = c.Upstreams["anthropic"].JoinPath("api/")
+	})
+	session, _ := r.session("a", Auto)
+	session = strings.TrimSuffix(session, "/v1/messages")
+	for path, want := range map[string]string{
+		"/anthropic/v1/models/org%2Fmodel": "/v1/models/org%2Fmodel",
+		"/anthropic/v1/models/org/model":   "/v1/models/org/model",
+		session + "/v1/models/org%2Fmodel": "/v1/models/org%2Fmodel",
+		"/based/v1/models/a%2Fb%20c:gen":   "/api/v1/models/a%2Fb%20c:gen",
+		"/based/v1/files/":                 "/api/v1/files/",
+	} {
+		for range 2 { // live, then from the tape
+			if _, got := r.post(path, `{}`); got != want {
+				t.Errorf("%s reached the provider as %s, want %s", path, got, want)
+			}
+		}
+	}
+	if r.hits.Load() != 5 {
+		t.Fatalf("%d calls reached the provider, want 5", r.hits.Load())
+	}
+}
+
 func TestOtherWebsitesAreTurnedAway(t *testing.T) {
 	r := setup(t, counter(), nil)
 	try := func(host, origin string) int {

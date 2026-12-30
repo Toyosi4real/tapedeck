@@ -152,7 +152,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, ses *session, pro
 		refuse(w, http.StatusRequestEntityTooLarge, "request_too_large", "Tapedeck could not read the request: "+err.Error())
 		return
 	}
-	req, key := s.Matcher.Prepare(r.Method, "/"+r.PathValue("path"), r.URL.RawQuery, body)
+	req, key := s.Matcher.Prepare(r.Method, readable(sentPath(r, provider)), r.URL.RawQuery, body)
 	var hint struct{ Model string }
 	_ = json.Unmarshal(body, &hint)
 	d := &detail{Request: req, Entry: Entry{At: started, Tape: ses.tape, Provider: provider, Path: req.Path, Model: hint.Model, Source: Live, Status: Running}}
@@ -196,6 +196,27 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, ses *session, pro
 	}
 	s.feed.add(d)
 	s.forward(w, r, ses, d, key, body, reserved, started)
+}
+
+// sentPath is the part of the address that belongs to the provider, with its escapes as the app sent them.
+func sentPath(r *http.Request, provider string) string {
+	path := r.URL.EscapedPath()
+	if ses := r.PathValue("session"); ses != "" {
+		path = strings.TrimPrefix(path, "/s/"+ses)
+	}
+	return strings.TrimPrefix(path, "/"+provider)
+}
+
+// readable decodes a path for the tape, except for slashes inside a name: without them two
+// different addresses would share a recording.
+func readable(path string) string {
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		if plain, err := url.PathUnescape(part); err == nil {
+			parts[i] = strings.ReplaceAll(plain, "/", "%2F")
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 func (s *Server) explain(ses *session, req tape.Request) string {
@@ -402,8 +423,8 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, ses *session, d
 		})
 	}
 
-	target := *s.Upstreams[d.Provider]
-	target.Path = strings.TrimSuffix(target.Path, "/") + "/" + r.PathValue("path")
+	// Joined as it was sent: a name with a slash in it, such as org%2Fmodel, is one part of the path.
+	target := s.Upstreams[d.Provider].JoinPath(sentPath(r, d.Provider))
 	target.RawQuery = r.URL.RawQuery
 	up, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), bytes.NewReader(body))
 	if err != nil {
