@@ -8,6 +8,8 @@ const SECRET = /\bsk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A
 // Not an address: the remote of a git repository (git@host:path), or an image for sharp screens (logo@2x.png).
 const EMAIL = /[A-Za-z0-9._%+-]+@(?!example\.|test\.|\dx\.)[A-Za-z0-9-]+\.[A-Za-z]{2,}(?![A-Za-z0-9.-]*:[\w~/])/;
 
+const SHOWN = 4;
+
 /** Looks for things that should not be committed. */
 export function checkTape(tape: Tape): Problem[] {
   return tape.calls.flatMap((call, i) => {
@@ -15,10 +17,13 @@ export function checkTape(tape: Tape): Problem[] {
     const say = (text: string): void => { problems.push({ call: i + 1, text }); };
     // Joining the answer finds a secret that was streamed in pieces, which the proxy cannot see.
     const text = [JSON.stringify(call.request), bodyText(call.response), answerText(call.response)].join('\n');
-    const secret = SECRET.exec(text);
-    const email = EMAIL.exec(text);
-    if (secret) say(`looks like it contains a secret: ${secret[0].slice(0, 7)}...`);
-    if (email) say(`contains an email address: ${email[0]}`);
+    // All of them, so that one pass is enough to clean a tape. Each is named once however often it comes up.
+    const all = (rule: RegExp): string[] => [...new Set(Array.from(text.matchAll(new RegExp(rule, 'g')), (m) => m[0]))];
+    const some = (found: string[]): string => found.slice(0, SHOWN).join(', ') + (found.length > SHOWN ? ` and ${found.length - SHOWN} more` : '');
+    const secrets = all(SECRET).map((s) => `${s.slice(0, 7)}...`);
+    const emails = all(EMAIL);
+    if (secrets.length) say(`looks like it contains ${secrets.length === 1 ? 'a secret' : `${secrets.length} secrets`}: ${some(secrets)}`);
+    if (emails.length) say(`contains ${emails.length === 1 ? 'an email address' : `${emails.length} email addresses`}: ${some(emails)}`);
     if (call.response.status >= 400) say(`recorded an error (HTTP ${call.response.status})`);
     return problems;
   });

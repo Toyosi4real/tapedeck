@@ -94,6 +94,14 @@ test('does not take git addresses or image names for email addresses', () => {
   assert.deepEqual(said('write to git@acme.dev.'), ['contains an email address: git@acme.dev']);
 });
 
+test('names every secret and address in a call, not only the first', () => {
+  const content = 'copy jo@company.com and sam@company.com, then jo@company.com again. Keys: sk-ant-api03-abcdefghijklmnop and ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+  const said = checkTape({ version: 1, calls: [call({ request: { method: 'POST', path: '/', body: { content } } })] }).map((p) => p.text);
+  assert.deepEqual(said, ['looks like it contains 2 secrets: sk-ant-..., ghp_abc...', 'contains 2 email addresses: jo@company.com, sam@company.com']);
+  const many = Array.from({ length: 7 }, (_, i) => `user${i}@company.com`).join(' ');
+  assert.deepEqual(checkTape({ version: 1, calls: [call({ request: { method: 'POST', path: '/', body: { content: many } } })] }).map((p) => p.text), ['contains 7 email addresses: user0@company.com, user1@company.com, user2@company.com, user3@company.com and 3 more']);
+});
+
 test('refuses files that are not tapes, and unknown modes', () => {
   assert.throws(() => parseTape('{'), /not valid JSON/);
   assert.throws(() => parseTape('{"a":1}'), /not a Tapedeck tape/);
