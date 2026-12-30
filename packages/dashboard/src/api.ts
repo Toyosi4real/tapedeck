@@ -34,6 +34,7 @@ export interface Recording {
   provider: string;
   /** Where the answer came from. Recordings read from a tape have none: they are the tape. */
   source?: 'live' | 'replay';
+  status?: Entry['status'];
   tape: string;
   /** When the call was made, or for a recording on a tape, when it was recorded. */
   at: string;
@@ -61,8 +62,8 @@ export const api = {
   tape: (name: string) => get<Tape>(`tapes/${name.split('/').map(encodeURIComponent).join('/')}`),
   call: async (id: number): Promise<Recording> => {
     const d = await get<Entry & { request: TapeRequest; response: TapeResponse }>(`calls/${id}`);
-    const timing = d.status === 'running' ? {} : { firstMs: d.response.chunks.length ? d.firstMs : undefined, durationMs: d.durationMs };
-    return { id, title: `Call ${id}`, model: d.model, provider: d.provider, source: d.source, tape: d.tape, at: d.at, ...timing, request: d.request, response: d.response, usage: d.usage, costUsd: d.costUsd, error: d.error ?? null };
+    const timing = d.status === 'running' || d.status === 'blocked' ? {} : { firstMs: d.response.chunks.length ? d.firstMs : undefined, durationMs: d.durationMs };
+    return { id, title: `Call ${id}`, model: d.model, provider: d.provider, source: d.source, status: d.status, tape: d.tape, at: d.at, ...timing, request: d.request, response: d.response, usage: d.usage, costUsd: d.costUsd, error: d.error ?? null };
   },
 };
 

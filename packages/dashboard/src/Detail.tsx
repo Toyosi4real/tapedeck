@@ -28,13 +28,13 @@ export function Detail({ recording, running, pinned, onPin, runs, onSelect }: { 
         <button onClick={onPin} aria-pressed={pinned}>{pinned ? 'Now choose another call' : 'Compare with...'}</button>
         <dl className="facts">
           <div><dt>Model</dt><dd>{recording.model || 'not given'}</dd></div>
-          {recording.source && <div><dt>Answered</dt><dd>{recording.source === 'replay' ? 'from tape' : 'by the provider'}</dd></div>}
+          {recording.source && <div><dt>{running ? 'Asked' : 'Answered'}</dt><dd>{answeredBy(recording, running)}</dd></div>}
           {recording.source && <div><dt>Tape</dt><dd>{recording.tape}</dd></div>}
           <div><dt>{recording.source ? 'Started' : 'Recorded'}</dt><dd>{when(recording.at)}</dd></div>
           {recording.durationMs !== undefined && <div><dt>Took</dt><dd>{ms(recording.durationMs)}{recording.firstMs !== undefined && recording.source !== 'replay' && response.chunks.length > 1 ? `, first piece after ${ms(recording.firstMs)}` : ''}</dd></div>}
           {usage && <div><dt>Tokens in</dt><dd>{count(usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite5m ?? 0) + (usage.cacheWrite1h ?? 0))}{usage.cacheRead ? ` (${count(usage.cacheRead)} from cache)` : ''}</dd></div>}
           {usage && <div><dt>Tokens out</dt><dd>{count(usage.output)}</dd></div>}
-          <div><dt>Cost</dt><dd>{costUsd !== null ? money(costUsd) : rehearsed?.call.attempts.some((a) => a.id === recording.id && a.fault) ? 'nothing' : 'unknown'}</dd></div>
+          <div><dt>Cost</dt><dd>{costUsd !== null ? money(costUsd) : recording.status === 'blocked' || rehearsed?.call.attempts.some((a) => a.id === recording.id && a.fault) ? 'nothing' : 'unknown'}</dd></div>
           {answer.stopReason && at === null && <div><dt>Stopped because</dt><dd>{answer.stopReason.replaceAll('_', ' ')}</dd></div>}
         </dl>
         {recording.error && <p className="error pre">{recording.error}</p>}
@@ -63,6 +63,14 @@ export function Detail({ recording, running, pinned, onPin, runs, onSelect }: { 
       </section>
     </article>
   );
+}
+
+/** A call that was stopped never left this computer, so nobody but Tapedeck answered it. */
+function answeredBy({ source, status, response }: Recording, running: boolean): string {
+  if (source === 'replay') return running ? 'the tape' : 'from tape';
+  if (status === 'blocked') return 'by Tapedeck, which stopped it';
+  if (running) return 'the provider';
+  return response.status ? 'by the provider' : 'by nobody';
 }
 
 const LABEL: Record<Part['kind'], string> = { text: '', thinking: 'Thinking', tool_call: 'Calls', tool_result: 'Tool result', other: '' };
