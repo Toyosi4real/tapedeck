@@ -7,7 +7,7 @@ import { Overview } from './Overview.tsx';
 import { faultLabel, Rehearsals, whatNext } from './Rehearsal.tsx';
 import { money, ms } from './format.ts';
 
-const fromTape = (call: Call, title: string): Recording => ({ title, model: call.model ?? '', request: call.request, response: call.response, usage: call.usage ?? null, costUsd: call.costUsd ?? null, error: null });
+const fromTape = (call: Call, tape: string, title: string): Recording => ({ title, model: call.model ?? '', tape, at: call.at, firstMs: call.response.chunks[0]?.atMs, durationMs: call.response.chunks.at(-1)?.atMs, request: call.request, response: call.response, usage: call.usage ?? null, costUsd: call.costUsd ?? null, error: null });
 
 export function App() {
   const { calls, connected } = useCalls();
@@ -35,7 +35,7 @@ export function App() {
     const [, name, index] = /^tape:(.*):(\d+)$/.exec(selected)!;
     const call = (await api.tape(name!)).calls[Number(index)];
     if (!call) throw new Error('That recording is no longer on the tape');
-    return { key: selected, recording: fromTape(call, `${name}, call ${Number(index) + 1}`) };
+    return { key: selected, recording: fromTape(call, name!, `${name}, call ${Number(index) + 1}`) };
   });
   const recording = loaded?.key === selected ? loaded?.recording : null;
 

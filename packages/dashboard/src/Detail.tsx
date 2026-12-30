@@ -3,7 +3,7 @@ import { readRequest, readResponse, type Part, type Turn } from '../../client/sr
 import type { Resilience } from '../../client/src/faults.ts';
 import type { Recording } from './api.ts';
 import { Deck } from './Deck.tsx';
-import { count, money } from './format.ts';
+import { count, money, ms, when } from './format.ts';
 import { Attempts } from './Rehearsal.tsx';
 
 export function Detail({ recording, running, pinned, onPin, runs, onSelect }: { recording: Recording; running: boolean; pinned: boolean; onPin(): void; runs: Resilience[]; onSelect(key: string): void }) {
@@ -25,6 +25,10 @@ export function Detail({ recording, running, pinned, onPin, runs, onSelect }: { 
         <button onClick={onPin} aria-pressed={pinned}>{pinned ? 'Now choose another call' : 'Compare with...'}</button>
         <dl className="facts">
           <div><dt>Model</dt><dd>{recording.model || 'not given'}</dd></div>
+          {recording.source && <div><dt>Answered</dt><dd>{recording.source === 'replay' ? 'from tape' : 'by the provider'}</dd></div>}
+          {recording.source && <div><dt>Tape</dt><dd>{recording.tape}</dd></div>}
+          <div><dt>{recording.source ? 'Started' : 'Recorded'}</dt><dd>{when(recording.at)}</dd></div>
+          {recording.durationMs !== undefined && <div><dt>Took</dt><dd>{ms(recording.durationMs)}{recording.firstMs !== undefined && recording.source !== 'replay' && response.chunks.length > 1 ? `, first piece after ${ms(recording.firstMs)}` : ''}</dd></div>}
           {usage && <div><dt>Tokens in</dt><dd>{count(usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite5m ?? 0) + (usage.cacheWrite1h ?? 0))}{usage.cacheRead ? ` (${count(usage.cacheRead)} from cache)` : ''}</dd></div>}
           {usage && <div><dt>Tokens out</dt><dd>{count(usage.output)}</dd></div>}
           <div><dt>Cost</dt><dd>{costUsd !== null ? money(costUsd) : rehearsed?.call.attempts.some((a) => a.id === recording.id && a.fault) ? 'nothing' : 'unknown'}</dd></div>
