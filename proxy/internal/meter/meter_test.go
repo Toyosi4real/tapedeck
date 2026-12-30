@@ -53,6 +53,9 @@ func TestPrices(t *testing.T) {
 	if _, err := p.WorstCase("mystery", []byte(`{"max_tokens":1}`)); err == nil {
 		t.Error("an unknown model passed the limit check")
 	}
+	if _, err := p.WorstCase("", []byte(`{"purpose":"batch"}`)); err == nil || !strings.Contains(err.Error(), "the request names no model") {
+		t.Errorf("a request without a model was not explained: %v", err)
+	}
 	if _, err := p.WorstCase("claude-opus-5-6", []byte(`{}`)); err == nil {
 		t.Error("unlimited output passed the limit check")
 	}

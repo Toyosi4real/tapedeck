@@ -95,6 +95,9 @@ func (p Prices) Cost(model string, u *tape.Usage) (float64, bool) {
 // could be a cache write, and the output can be as long as the request allows.
 func (p Prices) WorstCase(model string, body []byte) (float64, error) {
 	price, ok := p[model]
+	if !ok && model == "" {
+		return 0, fmt.Errorf("a spending limit is set, but the request names no model, so its price is not known. Such calls can only pass a Tapedeck that has no spending limit")
+	}
 	if !ok {
 		return 0, fmt.Errorf("a spending limit is set, but the price of %q is not known. Add it with --prices", model)
 	}
