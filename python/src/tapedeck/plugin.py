@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import Iterator
@@ -68,7 +69,16 @@ def tapedeck(pytestconfig: pytest.Config) -> Iterator[Tapedeck]:
 def _tape_name(nodeid: str) -> str:
     """tests/test_chat.py::TestA::test_b[x y] becomes tests/test_chat/TestA/test_b-x-y."""
     parts = re.sub(r"\.py(?=::)", "", nodeid).replace("::", "/").split("/")
-    return "/".join(re.sub(r"[^A-Za-z0-9_-]+", "-", part).strip("-") or "_" for part in parts)
+    return "/".join(_tape_part(part) for part in parts)
+
+
+def _tape_part(part: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9_-]+", "-", part).strip("-") or "_"
+    if part.isascii():
+        return name
+    # Letters a tape name cannot hold are left out, so test_日本語 and test_中文 would share one
+    # tape, and recording one would wipe the other. A few characters made from the whole name keep them apart.
+    return f"{name}-{hashlib.sha256(part.encode()).hexdigest()[:8]}"
 
 
 def _read_marker(marker: pytest.Mark) -> "tuple[str | None, str | None, object, int | None, bool]":

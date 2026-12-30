@@ -243,11 +243,21 @@ def test_the_seed_can_come_from_the_environment():
     [
         ("tests/test_chat.py::TestA::test_b", "tests/test_chat/TestA/test_b"),
         ("test_x.py::test_y[a/../b c]", "test_x/test_y-a/_/b-c"),
-        ("test_x.py::test_y[\u00e9]", "test_x/test_y"),
+        ("test_x.py::test_y[\u00e9]", "test_x/test_y-a9302656"),
     ],
 )
 def test_tape_names(nodeid, name):
     assert _tape_name(nodeid) == name
+
+
+def test_names_in_other_alphabets_get_tapes_of_their_own(project, provider, pytester):
+    code = "def test_\u65e5\u672c\u8a9e(ask): ask('one')\ndef test_\u4e2d\u6587(ask): ask('two')"
+    project(code, "--tapedeck-mode=record").assert_outcomes(passed=2)
+    # Recording the second one used to replace the tape of the first.
+    project(code, "--tapedeck-mode=replay").assert_outcomes(passed=2)
+    assert provider.calls == 2
+    names = {_tape_name(f"test_x.py::test_y[{word}]") for word in ("\u65e5\u672c\u8a9e", "\u4e2d\u6587", "\u00e9", "")}
+    assert len(names) == 4 and all(name.isascii() for name in names)
 
 
 def test_errors_are_clear(tmp_path):
