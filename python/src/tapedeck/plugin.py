@@ -26,7 +26,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line("markers", "tape(name, mode=None, faults=None, seed=None): choose the tape of a test, how it is used, and the faults it is replayed with")
+    config.addinivalue_line("markers", "tape(name, mode=None, faults=None, seed=None, all_used=False): choose the tape of a test, how it is used, the faults it is replayed with, and whether every recording on it must be asked for")
 
 
 @pytest.hookimpl(wrapper=True)
@@ -71,12 +71,12 @@ def _tape_name(nodeid: str) -> str:
     return "/".join(re.sub(r"[^A-Za-z0-9_-]+", "-", part).strip("-") or "_" for part in parts)
 
 
-def _read_marker(marker: pytest.Mark) -> "tuple[str | None, str | None, object, int | None]":
+def _read_marker(marker: pytest.Mark) -> "tuple[str | None, str | None, object, int | None, bool]":
     """What a test asked for. A mistyped `mode=` would otherwise be ignored without a word."""
-    extra = sorted(set(marker.kwargs) - {"mode", "faults", "seed"})
+    extra = sorted(set(marker.kwargs) - {"mode", "faults", "seed", "all_used"})
     if len(marker.args) > 1 or extra:
         found = ", ".join(extra) or f"{len(marker.args)} names"
-        raise pytest.UsageError(f"the tape marker takes one name, mode=, faults= and seed=, as in tape('shared/greeting', mode='replay'), not {found}")
+        raise pytest.UsageError(f"the tape marker takes one name, mode=, faults=, seed= and all_used=, as in tape('shared/greeting', mode='replay'), not {found}")
     name = marker.args[0] if marker.args else None
     mode = marker.kwargs.get("mode")
     faults = marker.kwargs.get("faults")
@@ -91,14 +91,17 @@ def _read_marker(marker: pytest.Mark) -> "tuple[str | None, str | None, object, 
         raise pytest.UsageError(f"the tape marker has seed={seed!r}. Use a whole number from 0 up.")
     if seed is not None and faults is None:
         raise pytest.UsageError("the tape marker has seed= but no faults=. A seed only decides faults.")
-    return name, mode, faults, seed
+    all_used = marker.kwargs.get("all_used", False)
+    if not isinstance(all_used, bool):
+        raise pytest.UsageError(f"the tape marker has all_used={all_used!r}. Use True or False.")
+    return name, mode, faults, seed, all_used
 
 
 @pytest.fixture
 def tape(request: pytest.FixtureRequest, tapedeck: Tapedeck) -> Iterator[Session]:
     """A tape for this test. A new recording is only kept if the test passes."""
     marker = request.node.get_closest_marker("tape")
-    marked_name, marked_mode, marked_faults, marked_seed = _read_marker(marker) if marker else (None, None, None, None)
+    marked_name, marked_mode, marked_faults, marked_seed, all_used = _read_marker(marker) if marker else (None, None, None, None, False)
     name = marked_name or _tape_name(request.node.nodeid)
     mode = request.config.getoption("--tapedeck-mode") or marked_mode or default_mode()
     faults = marked_faults or request.config.getoption("--tapedeck-faults")
@@ -109,7 +112,11 @@ def tape(request: pytest.FixtureRequest, tapedeck: Tapedeck) -> Iterator[Session
         scenario = f" ({session.faults['scenario']})" if session.faults.get("scenario") else ""
         request.node.add_report_section("setup", "tapedeck", f"Faults were injected{scenario} with seed {session.faults['seed']}. Repeat them with --tapedeck-seed={session.faults['seed']}")
     yield session
-    session.finish(not request.node.stash.get(_failed, False))
+    passed = not request.node.stash.get(_failed, False)
+    unused = session.finish(passed)["unused"]
+    if all_used and passed and unused:
+        # A recording nobody asks for means the test no longer does what it did when it was recorded.
+        pytest.fail(f"{unused} recorded call{' was' if unused == 1 else 's were'} never made. Record tape {name!r} again if that is intended.", pytrace=False)
 
 
 __all__ = ["tape", "tapedeck", "TapedeckError"]

@@ -109,6 +109,18 @@ def test_tests_can_share_a_named_tape(project, provider):
     assert provider.calls == 1
 
 
+def test_a_test_can_insist_that_every_recording_is_used(project, provider):
+    marked = "import pytest\n@pytest.mark.tape('shared/pair', all_used=True)\n"
+    project(marked + "def test_a(ask): assert [ask('one'), ask('two')] == [1, 2]").assert_outcomes(passed=1)
+    project(marked + "def test_a(ask): assert [ask('one'), ask('two')] == [1, 2]", "--tapedeck-mode=replay").assert_outcomes(passed=1)
+    result = project(marked + "def test_a(ask): assert ask('one') == 1", "--tapedeck-mode=replay")
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(["*1 recorded call was never made. Record tape 'shared/pair' again if that is intended.*"])
+    # A test that fails for its own reasons is not blamed for the tape as well.
+    project(marked + "def test_a(ask): assert ask('one') == 5", "--tapedeck-mode=replay").assert_outcomes(failed=1)
+    assert provider.calls == 2
+
+
 @pytest.mark.parametrize(
     "setting, message",
     [
@@ -155,8 +167,9 @@ def test_a(tape):
 @pytest.mark.parametrize(
     "marker, message",
     [
-        ("tape('a', mod='replay')", "the tape marker takes one name, mode=, faults= and seed=*, not mod"),
-        ("tape('a', 'replay')", "the tape marker takes one name, mode=, faults= and seed=*, not 2 names"),
+        ("tape('a', mod='replay')", "the tape marker takes one name, mode=, faults=, seed= and all_used=*, not mod"),
+        ("tape('a', all_used='yes')", "the tape marker has all_used='yes'. Use True or False."),
+        ("tape('a', 'replay')", "the tape marker takes one name, mode=, faults=, seed= and all_used=*, not 2 names"),
         ("tape('a', faults='rate-limits')", "the tape marker has faults='rate-limits'. Use rate-limit, overloaded, outage, *"),
         ("tape('a', faults='bad-day', seed='7')", "the tape marker has seed='7'. Use a whole number from 0 up."),
         ("tape('a', seed=7)", "the tape marker has seed= but no faults=. A seed only decides faults."),

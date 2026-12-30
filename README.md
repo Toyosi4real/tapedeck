@@ -104,6 +104,14 @@ def test_greets(tape):
     ...
 ```
 
+**When the app stops making a call**, its recording stays on the tape and nothing says so. Ask for a failure instead with `{ allRecordingsUsed: true }` as the third argument of `withTape`, or with `all_used=True` in the marker:
+
+```python
+@pytest.mark.tape("shared/greeting", all_used=True)
+def test_greets(tape):
+    ...
+```
+
 Settings go in the `[pytest]` section of `pytest.ini`, and `--tapedeck-mode` sets the mode for one run:
 
 | Setting | What it does |
