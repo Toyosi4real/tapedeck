@@ -15,7 +15,7 @@
     "build:dashboard": "vite build packages/dashboard --logLevel warn",
     "build:proxy": "cd proxy && go build -trimpath -o ../bin/tapedeck .",
     "typecheck": "tsc --noEmit",
-    "test:ts": "node --test 'packages/client/test/*.test.ts'",
+    "test:ts": "node --test 'packages/*/test/*.test.ts'",
     "test:go": "cd proxy && go vet ./... && go test -race ./...",
     "test:python": "cd python && .venv/bin/pytest -q",
     "check": "npm run typecheck && npm run build && npm run test:go && npm run test:ts && npm run test:python",
