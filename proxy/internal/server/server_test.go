@@ -187,6 +187,33 @@ func TestRecordModeReplacesADamagedTape(t *testing.T) {
 	}
 }
 
+func TestEveryResponseSaysWhereItCameFrom(t *testing.T) {
+	r := setup(t, counter(), nil)
+	from := func(path string) string {
+		t.Helper()
+		resp, err := http.Post(r.url+path, "application/json", strings.NewReader(`{"model":"m"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.Header.Get("X-Tapedeck")
+	}
+	path, done := r.session("a", Auto)
+	if got := []string{from(path), from(path)}; got[0] != "live" || got[1] != "replay" {
+		t.Fatalf("%v", got)
+	}
+	done(true)
+	path, _ = r.session("a", ReplayOnly)
+	if got := from(path + "/other"); got != "refused" {
+		t.Fatalf("a call with no recording said %q", got)
+	}
+	path, _, _ = r.rehearse("a", `"outage"`)
+	if got := from(path); got != "fault" || r.hits.Load() != 1 {
+		t.Fatalf("an injected fault said %q", got)
+	}
+}
+
 func TestRepeatedRequestsReplayInOrder(t *testing.T) {
 	r := setup(t, counter(), nil)
 	path, done := r.session("a", Record)

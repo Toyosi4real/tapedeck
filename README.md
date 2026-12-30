@@ -194,6 +194,8 @@ npx tapedeck-tools diff old.json new.json  # what changed between two recordings
 
 A request matches a recording when its method, path and JSON body are the same. Field order and spacing do not matter. Use `--ignore metadata.user_id` for fields that change on every run. If a request was recorded several times, a session gets the answers in order and then keeps getting the last one.
 
+Every response says where it came from in its `X-Tapedeck` header: `live` from the provider, `replay` from a tape, `fault` for a fault that Tapedeck made up, and `refused` when Tapedeck stopped the call itself, for want of a recording or because of the spending limit. A test can read it to be sure that nothing reached the provider.
+
 ## How it is built
 
 | Part | Language | Why |
@@ -216,6 +218,7 @@ The dashboard is compiled into the Go program.
 - Prices are built in for four current Claude models. Add others with `--prices`. With a spending limit set, calls to a model without a known price are refused, and so are calls that do not set a maximum output.
 - The limit covers text. Files the provider fetches itself, such as images given as links, and extra fees for tools the provider runs are not counted.
 - The price of a call you cancel is not known, so its worst case is counted.
+- A stream from OpenAI's chat completions only reports its tokens when the request sets `stream_options: { include_usage: true }`. Without that its price is not known either, and the worst case is counted.
 - Tapes hold whole prompts and answers. Check them for personal data before sharing them.
 - With faults, a request that is sent again while its first attempt has no answer counts as a retry. Two identical requests sent at the same moment are therefore seen as one call and its retry.
 - WebSocket and realtime APIs are not supported.
