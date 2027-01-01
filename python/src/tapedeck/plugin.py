@@ -34,7 +34,9 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call: "pytest.CallInfo[None]") -> Iterator[None]:
     report = yield
-    if report.failed:
+    # A test that is skipped half way, or that fails as expected, is no failure to pytest, but what it
+    # recorded is not whole either.
+    if report.failed or call.excinfo is not None:
         item.stash[_failed] = True
     return report
 

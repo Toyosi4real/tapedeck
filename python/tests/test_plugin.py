@@ -96,6 +96,15 @@ def test_a_failed_test_keeps_the_old_tape(project, provider):
     project("def test_a(ask): assert ask() == 3").assert_outcomes(passed=1)
 
 
+def test_a_test_that_did_not_get_to_its_end_keeps_the_old_tape(project, provider):
+    project("def test_a(ask): assert [ask('one'), ask('two')] == [1, 2]").assert_outcomes(passed=1)
+    # Neither is a failure to pytest, but both stop part way with half a recording.
+    project("import pytest\ndef test_a(ask):\n    ask('one')\n    pytest.skip('not today')", "--tapedeck-mode=record").assert_outcomes(skipped=1)
+    project("import pytest\n@pytest.mark.xfail\ndef test_a(ask):\n    assert ask('one') == 'never'", "--tapedeck-mode=record").assert_outcomes(xfailed=1)
+    project("def test_a(ask): assert [ask('one'), ask('two')] == [1, 2]", "--tapedeck-mode=replay").assert_outcomes(passed=1)
+    assert provider.calls == 4
+
+
 def test_tests_can_share_a_named_tape(project, provider):
     project(
         """
