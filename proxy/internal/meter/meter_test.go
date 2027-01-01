@@ -124,6 +124,17 @@ func TestPriceFilesAddModelsAndAreChecked(t *testing.T) {
 	}
 }
 
+func TestAModelWithoutOutputNeedsNoLimitOnIt(t *testing.T) {
+	p := Prices{"embed": {Input: 2}, "write": {Input: 2, Output: 8}}
+	body := []byte(`{"input":"some text"}`)
+	if got, err := p.WorstCase("embed", body); err != nil || math.Abs(got-float64(len(body))*2/1e6) > 1e-12 {
+		t.Errorf("got %v, %v", got, err)
+	}
+	if _, err := p.WorstCase("write", body); err == nil {
+		t.Error("unlimited output passed the limit check")
+	}
+}
+
 func TestARefusalSaysWhereTheMoneyIs(t *testing.T) {
 	b := NewBudget(1)
 	says := func(amount float64, want string) {

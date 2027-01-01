@@ -145,7 +145,8 @@ func (p Prices) WorstCase(model string, body []byte) (float64, error) {
 	}
 	_ = json.Unmarshal(body, &r)
 	output := max(r.MaxTokens, r.MaxCompletionTokens, r.MaxOutputTokens)
-	if output <= 0 {
+	// A model that makes no text, such as one for embeddings, has no output to limit or to pay for.
+	if output <= 0 && price.Output > 0 {
 		return 0, fmt.Errorf("a spending limit is set, but the request does not limit its output. Set max_tokens")
 	}
 	input := int64(len(body))

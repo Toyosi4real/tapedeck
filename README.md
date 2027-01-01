@@ -218,7 +218,7 @@ The dashboard is compiled into the Go program.
 
 ## Limits
 
-- Prices are built in for four current Claude models. Add others with `--prices`. With a spending limit set, calls to a model without a known price are refused, and so are calls that do not set a maximum output.
+- Prices are built in for four current Claude models. Add others with `--prices`. With a spending limit set, calls to a model without a known price are refused, and so are calls that do not set a maximum output. A model that makes no text, such as one for embeddings, passes once its `output` price is `0`.
 - The worst case counts every byte sent as a token, so a call that holds a picture or a file sets aside far more than it will cost. What it did not use is free again when it ends.
 - The limit covers text. Files the provider fetches itself, such as images given as links, and extra fees for tools the provider runs are not counted.
 - The price of a call you cancel is not known, so its worst case is counted.
