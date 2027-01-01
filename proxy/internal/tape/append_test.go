@@ -125,3 +125,18 @@ func BenchmarkListAfterOneCall(b *testing.B) {
 		}
 	}
 }
+
+func TestTheFolderOfTapesMayBeALink(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "tapes")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skip(err)
+	}
+	l := NewLibrary(link)
+	if err := l.Record("chat/a", []*Call{{Response: Response{Status: 200}}}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := l.List(); err != nil || len(list) != 1 || list[0] != (Info{Name: "chat/a", Calls: 1}) {
+		t.Fatalf("%+v %v", list, err)
+	}
+}

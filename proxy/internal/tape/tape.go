@@ -373,14 +373,18 @@ type Info struct {
 func (l *Library) List() ([]Info, error) {
 	infos := []Info{}
 	listed := map[string]listing{}
-	err := filepath.WalkDir(l.dir, func(path string, d fs.DirEntry, err error) error {
+	dir := l.dir
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real // the walk does not enter a folder that is a link
+	}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			return err
 		}
-		rel, _ := filepath.Rel(l.dir, path)
+		rel, _ := filepath.Rel(dir, path)
 		name, ok := strings.CutSuffix(filepath.ToSlash(rel), ".tape.json")
 		if d.IsDir() || !ok || !nameRule.MatchString(name) {
 			return nil
