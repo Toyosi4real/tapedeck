@@ -74,10 +74,18 @@ def tapedeck(pytestconfig: pytest.Config) -> Iterator[Tapedeck]:
         yield deck
 
 
+_LONGEST = 200  # as in proxy/internal/tape/tape.go
+
+
 def _tape_name(nodeid: str) -> str:
     """tests/test_chat.py::TestA::test_b[x y] becomes tests/test_chat/TestA/test_b-x-y."""
     parts = re.sub(r"\.py(?=::)", "", nodeid).replace("::", "/").split("/")
-    return "/".join(_tape_part(part) for part in parts)
+    name = "/".join(_tape_part(part) for part in parts)
+    if len(name) <= _LONGEST:
+        return name
+    # A test that is given whole prompts has them in its name. The proxy refuses a name that long, and
+    # cut off alone, two prompts that start the same would share a tape.
+    return f"{name[:_LONGEST - 9].rstrip('/-')}-{hashlib.sha256(nodeid.encode()).hexdigest()[:8]}"
 
 
 def _tape_part(part: str) -> str:

@@ -96,7 +96,7 @@ def test_answers_politely(tape):
     ...
 ```
 
-The tape is named after the test, so `tests/test_chat.py::test_answers_politely` uses `tests/test_chat/test_answers_politely`. To choose the tape yourself, or to share one between tests, mark the test:
+The tape is named after the test, so `tests/test_chat.py::test_answers_politely` uses `tests/test_chat/test_answers_politely`. A name of more than 200 characters, as when a test is given whole prompts, is cut short and ends in a few characters that keep it apart from others. To choose the tape yourself, or to share one between tests, mark the test:
 
 ```python
 @pytest.mark.tape("shared/greeting", mode="replay")

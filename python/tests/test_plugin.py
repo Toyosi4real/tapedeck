@@ -308,6 +308,15 @@ def test_names_in_other_alphabets_get_tapes_of_their_own(project, provider, pyte
     assert len(names) == 4 and all(name.isascii() for name in names)
 
 
+def test_a_test_given_a_whole_prompt_still_gets_a_tape(project, provider):
+    code = "import pytest\n@pytest.mark.parametrize('q', ['Tell me more. ' * 40 + end for end in ('one', 'two')])\ndef test_a(ask, q): ask(q)"
+    project(code).assert_outcomes(passed=2)
+    project(code, "--tapedeck-mode=replay").assert_outcomes(passed=2)
+    assert provider.calls == 2
+    names = {_tape_name(f"test_x.py::test_y[{'long ' * 60}{end}]") for end in ("one", "two")}
+    assert len(names) == 2 and all(len(name) <= 200 and name.startswith("test_x/test_y-long-long") for name in names)
+
+
 def test_errors_are_clear(tmp_path):
     with pytest.raises(TapedeckError, match="Could not find the Tapedeck proxy"):
         Tapedeck(binary="/nowhere/tapedeck")
