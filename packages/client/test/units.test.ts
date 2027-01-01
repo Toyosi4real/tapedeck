@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { money } from '../src/money.ts';
-import { alignCalls, checkTape, defaultMode, describeResilience, diffJson, diffWords, faultPlan, outcomeText, parseTape, readRequest, readResponse, repeatHint, type Call, type Json, type Resilience, type Tape } from '../src/index.ts';
+import { alignCalls, checkTape, defaultMode, describeResilience, diffJson, diffWords, faultPlan, nameData, outcomeText, parseTape, readRequest, readResponse, repeatHint, type Call, type Json, type Resilience, type Tape } from '../src/index.ts';
 
 const call = (over: Partial<Call> = {}): Call => ({ key: 'k', at: '2026-01-01T00:00:00Z', provider: 'anthropic', request: { method: 'POST', path: '/v1/messages', body: {} }, response: { status: 200, contentType: 'application/json', chunks: [] }, ...over });
 const stream = (...events: object[]) => ({ status: 200, contentType: 'text/event-stream', chunks: events.map((e, i) => ({ atMs: i * 10, text: `data: ${JSON.stringify(e)}\n\n` })) });
@@ -159,6 +159,13 @@ test('reads an upload field by field', () => {
   const said = (text: string) => readRequest({ method: 'POST', path: '/v1/audio/transcriptions', body: text }).turns;
   assert.deepEqual(said(body), [{ role: 'user', parts: [{ kind: 'text', text: 'model: whisper-1\nprompt: Two\r\n\r\nparts\nfile: hello.wav (audio/wav)' }] }]);
   assert.deepEqual(said('plain text'), [{ role: 'user', parts: [{ kind: 'text', text: 'plain text' }] }]);
+});
+
+test('names the pictures in a change, and leaves everything else whole', () => {
+  const data = 'iVBORw0KGgo='.repeat(300);
+  assert.equal(nameData(`data:image/png;base64,${data}`), '(image/png, 3622 characters)');
+  assert.deepEqual(nameData([{ type: 'image', source: { data, media_type: 'image/png' } }, null, 'a '.repeat(3000)]), [{ type: 'image', source: { data: '(3600 characters)', media_type: 'image/png' } }, null, 'a '.repeat(3000)]);
+  assert.deepEqual([nameData(undefined), nameData(null), nameData(0)], [undefined, null, 0]);
 });
 
 test('an answer that is only an error still has something to compare', () => {

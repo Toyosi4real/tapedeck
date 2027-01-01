@@ -7,7 +7,7 @@ import { checkTape } from './check.ts';
 import { diffJson, diffWords } from './diff.ts';
 import { money } from './money.ts';
 import { parseTape, type Call, type Tape } from './tape.ts';
-import { outcomeText, readRequest, readResponse } from './transcript.ts';
+import { nameData, outcomeText, readRequest, readResponse } from './transcript.ts';
 
 const HELP = `Work with Tapedeck tapes.
 
@@ -91,7 +91,7 @@ async function diff(oldFile: string, newFile: string): Promise<number> {
     changed++;
     print(styleText('bold', `Call ${j + 1}`) + (i === j ? '' : `, which was call ${i + 1}`));
     if (x.response.status !== y.response.status) print(`  HTTP ${x.response.status} became HTTP ${y.response.status}`);
-    for (const c of request) print(`  ${clean(c.path)}\n${styleText('red', `  - ${clean(JSON.stringify(c.before) ?? '(missing)')}`)}\n${styleText('green', `  + ${clean(JSON.stringify(c.after) ?? '(missing)')}`)}`);
+    for (const c of request) print(`  ${clean(c.path)}\n${styleText('red', `  - ${clean(JSON.stringify(nameData(c.before)) ?? '(missing)')}`)}\n${styleText('green', `  + ${clean(JSON.stringify(nameData(c.after)) ?? '(missing)')}`)}`);
     if (before !== after) print(indent(diffWords(before, after).map((p) => (p.kind === 'same' ? p.text : p.kind === 'del' ? `[-${p.text}-]` : `{+${p.text}+}`)).join('')));
   }
   print(changed ? `${changed} call${changed === 1 ? '' : 's'} changed` : 'No differences');

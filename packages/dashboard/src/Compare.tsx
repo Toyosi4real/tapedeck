@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { diffJson, diffWords } from '../../client/src/diff.ts';
-import { outcomeText } from '../../client/src/transcript.ts';
+import { nameData, outcomeText } from '../../client/src/transcript.ts';
 import type { Json } from '../../client/src/tape.ts';
 import type { Recording } from './api.ts';
 import { count, money, ms } from './format.ts';
@@ -49,7 +49,7 @@ export function Compare({ before, after, onClose }: { before: Recording; after: 
         </table>
         <h3>What was asked</h3>
         {request.length === 0 ? <p className="quiet">The requests are the same.</p> : (
-          <ul className="changes">{request.map((c) => <li key={c.path}><code>{c.path}</code><Value sign="−" kind="del" value={c.before} /><Value sign="+" kind="add" value={c.after} /></li>)}</ul>
+          <ul className="changes">{request.map((c) => <li key={c.path}><code>{c.path}</code><Value sign="−" kind="del" value={nameData(c.before)} /><Value sign="+" kind="add" value={nameData(c.after)} /></li>)}</ul>
         )}
         <h3>What was answered</h3>
         {words.every((w) => w.kind === 'same') ? <p className="quiet">The answers are the same.</p>

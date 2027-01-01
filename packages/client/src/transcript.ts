@@ -80,12 +80,21 @@ const FEW_NUMBERS = 8;
 
 /** The fields of something the transcript has no shape for. Pictures and embeddings inside it are only named, since they run to megabytes. */
 const fields = (v: Json, leaveOut: string[] = []): string =>
-  JSON.stringify(v, (key, value: unknown) => {
-    if (leaveOut.includes(key) || value === null) return undefined;
-    if (Array.isArray(value) && value.length > FEW_NUMBERS && value.every((n) => typeof n === 'number')) return `(${value.slice(0, 3).join(', ')} and ${value.length - 3} more numbers)`;
-    if (typeof value === 'string' && value.length > 2000 && /^[A-Za-z0-9+/=_-]+$/.test(value)) return `(${value.length} characters)`;
-    return typeof value === 'string' && value.startsWith('data:') ? `(${value.slice(5, value.search(/[;,]/))}, ${value.length} characters)` : value;
-  }, 2);
+  JSON.stringify(v, (key, value: unknown) => (leaveOut.includes(key) || value === null ? undefined : withoutData(value)), 2);
+
+const withoutData = (value: unknown): unknown => {
+  if (Array.isArray(value) && value.length > FEW_NUMBERS && value.every((n) => typeof n === 'number')) return `(${value.slice(0, 3).join(', ')} and ${value.length - 3} more numbers)`;
+  if (typeof value !== 'string') return value;
+  if (value.length > 2000 && /^[A-Za-z0-9+/=_-]+$/.test(value)) return `(${value.length} characters)`;
+  return value.startsWith('data:') ? `(${value.slice(5, value.search(/[;,]/))}, ${value.length} characters)` : value;
+};
+
+/** The same value with every picture, sound and embedding in it only named, for showing what changed in a request. */
+export function nameData(v: Json | undefined): Json | undefined {
+  const named = withoutData(v) as Json | undefined;
+  if (Array.isArray(named)) return named.map((item) => nameData(item)!);
+  return isObject(named) ? Object.fromEntries(Object.entries(named).map(([key, item]) => [key, nameData(item)!])) : named;
+}
 
 /** What went back to the model from a tool that the app ran for OpenAI. */
 const outputText = (v: Json | undefined): string => {
