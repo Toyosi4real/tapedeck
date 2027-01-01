@@ -128,6 +128,15 @@ test('names the documents an app sent, and shows those that are text', () => {
   assert.deepEqual(seen({ type: 'input_file', file_id: 'file_1' }), document('(document at file_1)'));
 });
 
+test('reads the words of a spoken answer, and names a sound that was sent', () => {
+  const body = { choices: [{ message: { role: 'assistant', content: null, audio: { id: 'a', data: 'AAAA', transcript: 'Good morning.' } }, finish_reason: 'stop' }] };
+  const spoken = [{ kind: 'text', text: 'Good morning.' }];
+  assert.deepEqual(readResponse({ status: 200, contentType: 'application/json', chunks: [{ atMs: 0, text: JSON.stringify(body) }] }).turn.parts, spoken);
+  assert.deepEqual(readResponse(stream({ choices: [{ index: 0, delta: { audio: { transcript: 'Good ' } } }] }, { choices: [{ index: 0, delta: { audio: { data: 'AAAA' } } }] }, { choices: [{ index: 0, delta: { audio: { transcript: 'morning.' } } }] })).turn.parts, spoken);
+  const asked = readRequest({ method: 'POST', path: '/', body: { messages: [{ role: 'user', content: [{ type: 'input_audio', input_audio: { format: 'wav', data: 'A'.repeat(4096) } }] }] } });
+  assert.deepEqual(asked.turns[0]!.parts, [{ kind: 'other', name: 'sound', text: '(wav, 3 KB)' }]);
+});
+
 test('an answer that is only an error still has something to compare', () => {
   const refused = (message: string) => ({ status: 400, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }) }] });
   assert.equal(outcomeText(refused('max_tokens is too large')), 'max_tokens is too large');

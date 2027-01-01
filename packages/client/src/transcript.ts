@@ -27,6 +27,11 @@ function part(block: Json): Part {
     case 'tool_use': case 'server_tool_use': case 'mcp_tool_use': return { kind: 'tool_call', name: str(block.name), text: pretty(block.input) };
     case 'tool_result': return { kind: 'tool_result', text: resultText(block.content) };
     case 'image': case 'image_url': case 'input_image': return picture(block);
+    case 'input_audio': {
+      const sound = isObject(block.input_audio) ? block.input_audio : {};
+      return { kind: 'other', name: 'sound', text: `(${str(sound.format) || 'sound'}, ${size(str(sound.data))})` };
+    }
+    case 'output_audio': return { kind: 'text', text: str(block.transcript) };
     case 'document': case 'file': case 'input_file': return file(block);
     default:
       // Tools the provider runs itself, such as web_search_tool_result.
@@ -160,7 +165,7 @@ function readWhole(body: { [key: string]: Json }): Answer {
   if (choices.length > 0) {
     const answers = choices.map(({ message }) => {
       const m = isObject(message) ? message : {};
-      return [...content(m.content), ...content(m.refusal), ...toolCalls(m.tool_calls)];
+      return [...content(m.content), ...content(isObject(m.audio) ? m.audio.transcript : undefined), ...content(m.refusal), ...toolCalls(m.tool_calls)];
     });
     return { turn: { role: 'assistant', parts: numbered(answers) }, stopReason: str(choices[0]!.finish_reason) || null, error: errorOf(body.error) };
   }
@@ -201,7 +206,7 @@ function readStream(text: string): Answer {
       if (typeof more === 'string') grow(`b${str(e.index)}`, kind, more);
     } else if (e.type === 'message_delta' && isObject(e.delta)) {
       stopReason = str(e.delta.stop_reason) || stopReason;
-    } else if (e.type === 'response.output_text.delta') { // OpenAI Responses
+    } else if (e.type === 'response.output_text.delta' || e.type === 'response.output_audio_transcript.delta') { // OpenAI Responses
       grow(`o${str(e.output_index)}.${str(e.content_index)}`, 'text', str(e.delta));
     } else if (e.type === 'response.output_item.added' && isObject(e.item) && e.item.type === 'function_call') {
       grow(`o${str(e.output_index)}`, 'tool_call', '', str(e.item.name));
@@ -225,6 +230,8 @@ function readStream(text: string): Answer {
       if (index === 0) stopReason = str(choice.finish_reason) || stopReason;
       const d = isObject(choice.delta) ? choice.delta : {};
       if (typeof d.content === 'string' && d.content) grow('text', 'text', d.content);
+      // A spoken answer comes with its words, which are all that can be read of it.
+      if (isObject(d.audio) && typeof d.audio.transcript === 'string') grow('spoken', 'text', d.audio.transcript);
       if (typeof d.refusal === 'string' && d.refusal) grow('refusal', 'text', d.refusal);
       for (const c of list(d.tool_calls).filter(isObject)) {
         const f = isObject(c.function) ? c.function : {};
