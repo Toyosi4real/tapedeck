@@ -185,7 +185,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, ses *session, pro
 		return
 	}
 	var reserved float64
-	if s.Budget.Limited() && r.Method != http.MethodGet && !strings.HasSuffix(req.Path, "/count_tokens") { // both are free
+	if s.Budget.Limited() && !free(r) {
 		if reserved, err = s.Prices.WorstCase(hint.Model, body); err == nil {
 			err = s.Budget.Reserve(reserved)
 		}
@@ -196,6 +196,12 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, ses *session, pro
 	}
 	s.feed.add(d)
 	s.forward(w, r, ses, d, key, body, reserved, started)
+}
+
+// free reports whether a call costs nothing whatever its size. Counting tokens is asked about by the
+// path alone: the beta version of it ends in ?beta=true.
+func free(r *http.Request) bool {
+	return r.Method == http.MethodGet || strings.HasSuffix(r.URL.Path, "/count_tokens")
 }
 
 // sentPath is the part of the address that belongs to the provider, with its escapes as the app sent them.

@@ -348,8 +348,10 @@ func TestPassModeNeverUsesTapes(t *testing.T) {
 
 func TestCallsThatCostNothingPassTheLimit(t *testing.T) {
 	r := setup(t, counter(), func(c *Config) { c.Budget = meter.NewBudget(0.000001) })
-	if status, body := r.post("/anthropic/v1/messages/count_tokens", `{"model":"mystery"}`); status != 200 {
-		t.Fatalf("counting tokens was refused: %d %s", status, body)
+	for _, path := range []string{"/anthropic/v1/messages/count_tokens", "/anthropic/v1/messages/count_tokens?beta=true"} {
+		if status, body := r.post(path, `{"model":"mystery"}`); status != 200 {
+			t.Fatalf("counting tokens was refused at %s: %d %s", path, status, body)
+		}
 	}
 	resp, err := http.Get(r.url + "/anthropic/v1/models")
 	if err != nil {
@@ -362,7 +364,7 @@ func TestCallsThatCostNothingPassTheLimit(t *testing.T) {
 	if status, body := r.post("/anthropic/v1/messages", `{"model":"mystery","max_tokens":1}`); status != 402 || !strings.Contains(body, `the price of \"mystery\" is not known`) {
 		t.Fatalf("%d %s", status, body)
 	}
-	if totals := r.srv.Budget.Totals(); totals.SpentUSD != 0 || totals.ReservedUSD != 0 || r.hits.Load() != 2 {
+	if totals := r.srv.Budget.Totals(); totals.SpentUSD != 0 || totals.ReservedUSD != 0 || r.hits.Load() != 3 {
 		t.Fatalf("%+v, %d calls", totals, r.hits.Load())
 	}
 }
