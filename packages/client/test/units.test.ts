@@ -53,6 +53,16 @@ test('reads refusals, reasoning and unfinished answers from OpenAI', () => {
   assert.equal(whole({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] }).stopReason, 'max_output_tokens');
 });
 
+test('keeps several answers to one question apart', () => {
+  const choice = (index: number, content: string, finish_reason: string | null = null) => ({ index, delta: { content }, finish_reason });
+  const wanted = [{ kind: 'other', text: '(answer 1 of 2)' }, { kind: 'text', text: 'Yes, sir.' }, { kind: 'other', text: '(answer 2 of 2)' }, { kind: 'text', text: 'No way' }];
+  const streamed = readResponse(stream({ choices: [choice(1, 'No ')] }, { choices: [choice(0, 'Yes, ')] }, { choices: [choice(0, 'sir.', 'stop'), choice(1, 'way', 'length')] }));
+  assert.deepEqual([streamed.turn.parts, streamed.stopReason], [wanted, 'stop']);
+  const body = { choices: [{ index: 0, message: { content: 'Yes, sir.' }, finish_reason: 'stop' }, { index: 1, message: { content: 'No way' }, finish_reason: 'length' }] };
+  const whole = readResponse({ status: 200, contentType: 'application/json', chunks: [{ atMs: 0, text: JSON.stringify(body) }] });
+  assert.deepEqual([whole.turn.parts, whole.stopReason], [wanted, 'stop']);
+});
+
 test('reads tools that the provider runs itself', () => {
   const search = { type: 'web_search_tool_result', tool_use_id: 't', content: [{ type: 'web_search_result', title: 'Orleans', url: 'https://example.com/o', encrypted_content: 'x' }, { type: 'web_search_result', title: 'Weather', url: 'https://example.com/w' }] };
   const found = { kind: 'tool_result', name: 'web_search', text: 'Orleans\nhttps://example.com/o\n\nWeather\nhttps://example.com/w' };

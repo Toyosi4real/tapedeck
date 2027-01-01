@@ -128,11 +128,18 @@ const errorOf = (v: Json | undefined): string | null => (isObject(v) ? str(v.mes
 const endOf = (response: { [key: string]: Json }): string | null =>
   (isObject(response.incomplete_details) ? str(response.incomplete_details.reason) : '') || str(response.status) || null;
 
+/** An app can ask for several answers to one question. They are told apart by a line before each. */
+const numbered = (answers: Part[][]): Part[] =>
+  answers.length < 2 ? answers.flat() : answers.flatMap((parts, i) => [{ kind: 'other', text: `(answer ${i + 1} of ${answers.length})` }, ...parts]);
+
 function readWhole(body: { [key: string]: Json }): Answer {
-  const choice = list(body.choices)[0];
-  if (isObject(choice)) {
-    const m = isObject(choice.message) ? choice.message : {};
-    return { turn: { role: 'assistant', parts: [...content(m.content), ...content(m.refusal), ...toolCalls(m.tool_calls)] }, stopReason: str(choice.finish_reason) || null, error: errorOf(body.error) };
+  const choices = list(body.choices).filter(isObject);
+  if (choices.length > 0) {
+    const answers = choices.map(({ message }) => {
+      const m = isObject(message) ? message : {};
+      return [...content(m.content), ...content(m.refusal), ...toolCalls(m.tool_calls)];
+    });
+    return { turn: { role: 'assistant', parts: numbered(answers) }, stopReason: str(choices[0]!.finish_reason) || null, error: errorOf(body.error) };
   }
   if (Array.isArray(body.output)) {
     return { turn: { role: 'assistant', parts: body.output.flatMap((v) => item(v)?.parts ?? []) }, stopReason: endOf(body), error: errorOf(body.error) };
@@ -142,7 +149,9 @@ function readWhole(body: { [key: string]: Json }): Answer {
 
 function readStream(text: string): Answer {
   // Pieces of several blocks can arrive mixed together, so each is collected under its own key.
-  const blocks = new Map<string, Part>();
+  let blocks = new Map<string, Part>();
+  // So can pieces of several answers, when the app asked for more than one.
+  const answers = new Map([[0, blocks]]);
   let stopReason: string | null = null;
   let error: string | null = null;
   const grow = (key: string, kind: Part['kind'], more: string, name?: string): void => {
@@ -183,9 +192,11 @@ function readStream(text: string): Answer {
       stopReason = endOf(e.response);
       error = errorOf(e.response.error) ?? error;
     }
-    const choice = list(e.choices)[0]; // OpenAI Chat Completions
-    if (isObject(choice)) {
-      stopReason = str(choice.finish_reason) || stopReason;
+    for (const choice of list(e.choices).filter(isObject)) { // OpenAI Chat Completions
+      const index = typeof choice.index === 'number' ? choice.index : 0;
+      blocks = answers.get(index) ?? new Map<string, Part>();
+      answers.set(index, blocks);
+      if (index === 0) stopReason = str(choice.finish_reason) || stopReason;
       const d = isObject(choice.delta) ? choice.delta : {};
       if (typeof d.content === 'string' && d.content) grow('text', 'text', d.content);
       if (typeof d.refusal === 'string' && d.refusal) grow('refusal', 'text', d.refusal);
@@ -195,10 +206,10 @@ function readStream(text: string): Answer {
       }
     }
   }
-  const parts = [...blocks.values()].map((p) => {
+  const parts = numbered([...answers].sort(([a], [b]) => a - b).map(([, answer]) => [...answer.values()].map((p) => {
     if (p.kind === 'tool_call') return { ...p, text: pretty(p.text) };
     return p.kind === 'thinking' && !p.text ? { ...p, text: '(hidden by the provider)' } : p;
-  });
+  })));
   return { turn: { role: 'assistant', parts }, stopReason, error };
 }
 
