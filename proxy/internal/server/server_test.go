@@ -923,3 +923,23 @@ func TestFaultMistakesAreRefusedWhenTheSessionOpens(t *testing.T) {
 		t.Fatal("a session without faults reported some")
 	}
 }
+
+func TestPassModeDoesNotReadTheTape(t *testing.T) {
+	r := setup(t, counter(), nil)
+	path, done := r.session("a", Auto)
+	r.post(path, `{"model":"m"}`)
+	done(true)
+	path, done = r.session("a", Pass)
+	r.post(path, `{"model":"m"}`)
+	// Nothing was replayed, so nothing on the tape was left unused either.
+	if sum := done(true); sum != (summary{}) {
+		t.Fatalf("%+v", sum)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "broken.tape.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path, _ = r.session("broken", Pass)
+	if status, got := r.post(path, `{"model":"m"}`); status != 200 || got != "answer 3" {
+		t.Fatalf("%d %s", status, got)
+	}
+}

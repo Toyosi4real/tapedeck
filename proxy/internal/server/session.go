@@ -49,7 +49,7 @@ type session struct {
 
 func newSession(name string, mode Mode, lib *tape.Library, plan *fault.Plan) (*session, error) {
 	s := &session{id: rand.Text(), tape: name, mode: mode, place: map[string]int{}, used: map[*tape.Call]bool{}}
-	if mode == Record {
+	if mode == Record || mode == Pass {
 		// The old tape is not read, so recording again is also the way to repair a damaged one.
 		if err := lib.Check(name); err != nil {
 			return nil, err
