@@ -25,7 +25,7 @@ import (
 	"github.com/Toyosi4real/tapedeck/proxy/internal/tape"
 )
 
-const maxBody = 64 << 20
+const defaultMaxBody = 64 << 20
 
 type Config struct {
 	Library *tape.Library
@@ -46,6 +46,7 @@ type Config struct {
 
 type Server struct {
 	Config
+	maxBody  int64
 	client   *http.Client
 	feed     *feed
 	fallback *session
@@ -63,7 +64,7 @@ func New(c Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{Config: c, feed: newFeed(), fallback: fallback, sessions: map[string]*session{}, mux: http.NewServeMux()}
+	s := &Server{Config: c, maxBody: defaultMaxBody, feed: newFeed(), fallback: fallback, sessions: map[string]*session{}, mux: http.NewServeMux()}
 	s.follow(fallback)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
@@ -159,9 +160,14 @@ func (s *Server) proxySession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request, ses *session, provider string) {
 	started := time.Now()
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxBody))
+	var large *http.MaxBytesError
+	if errors.As(err, &large) {
+		refuse(w, http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("Tapedeck takes requests of up to %d MB, and this one is larger", large.Limit>>20))
+		return
+	}
 	if err != nil {
-		refuse(w, http.StatusRequestEntityTooLarge, "request_too_large", "Tapedeck could not read the request: "+err.Error())
+		refuse(w, http.StatusBadRequest, "bad_request", "Tapedeck could not read the request: "+err.Error())
 		return
 	}
 	req, key := s.Matcher.Prepare(r.Method, readable(sentPath(r, provider)), r.URL.RawQuery, body)

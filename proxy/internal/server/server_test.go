@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -982,4 +983,24 @@ func TestABaseAddressMayEndInASlash(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("got %d", resp.StatusCode)
 	}
+}
+
+func TestARequestThatCannotBeReadIsExplained(t *testing.T) {
+	r := setup(t, counter(), nil)
+	r.srv.maxBody = 2 << 20
+	if status, body := r.post("/anthropic/v1/messages", strings.Repeat("x", 2<<20+1)); status != 413 || !strings.Contains(body, "takes requests of up to 2 MB, and this one is larger") {
+		t.Fatalf("%d %s", status, body)
+	}
+	// One that breaks off is not too large.
+	conn, err := net.Dial("tcp", strings.TrimPrefix(r.url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprint(conn, "POST /anthropic/v1/messages HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\nnot a size\r\n")
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil || resp.StatusCode != 400 || r.hits.Load() != 0 {
+		t.Fatalf("%v %v", resp, err)
+	}
+	resp.Body.Close()
 }
