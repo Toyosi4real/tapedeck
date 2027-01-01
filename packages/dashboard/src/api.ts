@@ -67,7 +67,17 @@ export const api = {
   },
 };
 
-/** All calls since the proxy started, newest first, kept up to date. */
+/** As many as the proxy keeps. An older row could no longer be opened. Keep in step with keepEntries in proxy/internal/server/events.go. */
+const KEPT = 500;
+
+/** Adds a call, or replaces what was known of it. */
+export function withCall(old: Map<number, Entry>, call: Entry): Map<number, Entry> {
+  const calls = new Map(old).set(call.id, call);
+  for (const id of [...calls.keys()].sort((a, b) => a - b).slice(0, Math.max(0, calls.size - KEPT))) calls.delete(id);
+  return calls;
+}
+
+/** The last calls since the proxy started, newest first, kept up to date. */
 export function useCalls(): { calls: Entry[]; connected: boolean } {
   const [calls, setCalls] = useState<Map<number, Entry>>(new Map());
   const [connected, setConnected] = useState(true);
@@ -80,7 +90,7 @@ export function useCalls(): { calls: Entry[]; connected: boolean } {
     });
     source.onmessage = (e: MessageEvent<string>) => {
       const call = JSON.parse(e.data) as Entry;
-      setCalls((old) => new Map(old).set(call.id, call));
+      setCalls((old) => withCall(old, call));
     };
     source.onerror = () => setConnected(false);
     return () => source.close();
