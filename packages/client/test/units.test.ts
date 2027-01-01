@@ -145,6 +145,14 @@ test('reads tools that take text instead of fields', () => {
   assert.deepEqual(readResponse(stream(piece({ name: 'patch', input: '*** ' }), piece({ input: 'Begin' }))).turn.parts, wanted);
 });
 
+test('reads the older format that continues a text', () => {
+  const asked = readRequest({ method: 'POST', path: '/v1/completions', body: { model: 'm', prompt: 'Once upon', max_tokens: 5 } });
+  assert.deepEqual([asked.turns, asked.settings], [[{ role: 'user', parts: [{ kind: 'text', text: 'Once upon' }] }], { max_tokens: 5 }]);
+  const told = [{ kind: 'text', text: ' a time' }];
+  assert.deepEqual(readResponse(stream({ choices: [{ index: 0, text: ' a' }] }, { choices: [{ index: 0, text: ' time', finish_reason: 'stop' }] })).turn.parts, told);
+  assert.deepEqual(readResponse({ status: 200, contentType: 'application/json', chunks: [{ atMs: 0, text: JSON.stringify({ choices: [{ text: ' a time' }] }) }] }).turn.parts, told);
+});
+
 test('an answer that is only an error still has something to compare', () => {
   const refused = (message: string) => ({ status: 400, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }) }] });
   assert.equal(outcomeText(refused('max_tokens is too large')), 'max_tokens is too large');

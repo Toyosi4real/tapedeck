@@ -121,7 +121,7 @@ function item(v: Json): Turn | null {
   }
 }
 
-const SHOWN_ELSEWHERE = new Set(['messages', 'input', 'system', 'instructions', 'tools', 'model', 'stream']);
+const SHOWN_ELSEWHERE = new Set(['messages', 'input', 'prompt', 'system', 'instructions', 'tools', 'model', 'stream']);
 
 export function readRequest(request: TapeRequest): Conversation {
   const body = isObject(request.body) ? request.body : {};
@@ -132,6 +132,9 @@ export function readRequest(request: TapeRequest): Conversation {
     settings: Object.fromEntries(Object.entries(body).filter(([key]) => !SHOWN_ELSEWHERE.has(key))),
   };
   if (typeof body.input === 'string') conversation.turns.push({ role: 'user', parts: content(body.input) });
+  // The older format that only continues a text, which many servers for open models still take.
+  const prompts = typeof body.prompt === 'string' ? [body.prompt] : list(body.prompt).filter((p) => typeof p === 'string');
+  for (const text of prompts) conversation.turns.push({ role: 'user', parts: content(text) });
   for (const v of list(body.input)) { const turn = item(v); if (turn) conversation.turns.push(turn); }
   for (const m of list(body.messages).filter(isObject)) {
     const parts = m.role === 'tool' ? [{ kind: 'tool_result' as const, text: content(m.content).map((p) => p.text).join('\n') }] : [...content(m.content), ...toolCalls(m.tool_calls)];
@@ -164,9 +167,9 @@ const numbered = (answers: Part[][]): Part[] =>
 function readWhole(body: { [key: string]: Json }): Answer {
   const choices = list(body.choices).filter(isObject);
   if (choices.length > 0) {
-    const answers = choices.map(({ message }) => {
+    const answers = choices.map(({ message, text }) => {
       const m = isObject(message) ? message : {};
-      return [...content(m.content), ...content(isObject(m.audio) ? m.audio.transcript : undefined), ...content(m.refusal), ...toolCalls(m.tool_calls)];
+      return [...content(text), ...content(m.content), ...content(isObject(m.audio) ? m.audio.transcript : undefined), ...content(m.refusal), ...toolCalls(m.tool_calls)];
     });
     return { turn: { role: 'assistant', parts: numbered(answers) }, stopReason: str(choices[0]!.finish_reason) || null, error: errorOf(body.error) };
   }
@@ -229,6 +232,7 @@ function readStream(text: string): Answer {
       blocks = answers.get(index) ?? new Map<string, Part>();
       answers.set(index, blocks);
       if (index === 0) stopReason = str(choice.finish_reason) || stopReason;
+      if (typeof choice.text === 'string' && choice.text) grow('text', 'text', choice.text);
       const d = isObject(choice.delta) ? choice.delta : {};
       if (typeof d.content === 'string' && d.content) grow('text', 'text', d.content);
       // A spoken answer comes with its words, which are all that can be read of it.
