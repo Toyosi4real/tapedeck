@@ -149,6 +149,11 @@ func (m Matcher) Closest(r Request, calls []*Call) []Difference {
 		}
 		diffs := []Difference{}
 		compare("", m.view(c.Request), m.view(r), &diffs)
+		for i := range diffs {
+			if diffs[i].Path == "" { // the whole body, as with an upload
+				diffs[i].Path = "body"
+			}
+		}
 		if len(diffs) > 0 && (best == nil || len(diffs) < len(best)) {
 			best = diffs
 		}

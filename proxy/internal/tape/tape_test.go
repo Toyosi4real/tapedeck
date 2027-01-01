@@ -119,6 +119,15 @@ func TestClosestExplainsTheDifference(t *testing.T) {
 	}
 }
 
+func TestADifferenceInTheWholeBodyHasAName(t *testing.T) {
+	m := Matcher{}
+	upload, _ := m.Prepare("POST", "/v1", "", []byte("one"))
+	other, _ := m.Prepare("POST", "/v1", "", []byte("two"))
+	if got := m.Closest(other, []*Call{{Request: upload}}); len(got) != 1 || got[0] != (Difference{"body", `"one"`, `"two"`}) {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestLongTextsAreShownWhereTheyDiffer(t *testing.T) {
 	m := Matcher{}
 	prompt := strings.Repeat("You are a careful assistant. ", 20)
