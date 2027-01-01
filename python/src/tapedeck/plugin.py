@@ -125,7 +125,7 @@ def _read_marker(marker: pytest.Mark) -> "tuple[str | None, str | None, object, 
 
 @pytest.fixture
 def tape(request: pytest.FixtureRequest, tapedeck: Tapedeck) -> Iterator[Session]:
-    """A tape for this test. A new recording is only kept if the test passes."""
+    """A tape for this test. When it is recorded again, the new tape is only kept if the test passes."""
     marker = request.node.get_closest_marker("tape")
     marked_name, marked_mode, marked_faults, marked_seed, all_used = _read_marker(marker) if marker else (None, None, None, None, False)
     name = marked_name or _tape_name(request.node.nodeid)

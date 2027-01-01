@@ -9,7 +9,7 @@ Tapedeck is a small proxy between your app and the provider. Your app keeps usin
 - **Streams replay exactly.** Every piece is stored with the time it arrived, so you can replay at once or at the original speed.
 - **A missing recording explains itself.** You see which field changed, such as `messages[0].content: recorded "hello", received "goodbye"`.
 - **The spending limit holds under load.** Each call sets aside its worst-case cost before it is sent, so calls running at the same time cannot pass the limit together.
-- **A failed test never replaces a good tape.** New recordings are only kept if the test passes.
+- **A failed test never replaces a good tape.** When you record again, the new tape is only kept if the test passes.
 - **Bad days can be rehearsed.** A replay can answer with a rate limit, an overload, a slow start, a silence or a cut-off stream, and you see whether your app retried, waited or gave up. It costs nothing and repeats exactly.
 - **Tapes are readable JSON.** They can be reviewed and compared like code.
 - **The dashboard shows each call.** Read the conversation, play back the stream, compare any two calls word by word, or copy one as a `curl` command.
@@ -110,6 +110,8 @@ The tape is named after the test, so `tests/test_chat.py::test_answers_politely`
 def test_greets(tape):
     ...
 ```
+
+In `auto` mode each new answer is saved as soon as it arrives, even if the test then fails, so that you do not pay for it again on the next try. `record` mode saves nothing until the test has passed.
 
 In `record` mode the first test of a run that uses a shared tape replaces it, and the tests after it add their calls to the new recording.
 
