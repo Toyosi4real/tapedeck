@@ -127,7 +127,7 @@ func remove(v any, path []string) {
 // Inside JSON a key on a line of its own comes right after \n, whose n is a letter and not part of the word.
 var secrets = regexp.MustCompile(strings.Join([]string{
 	`(\\[bfnrt]|\\u[0-9a-fA-F]{4}|\b)sk-[A-Za-z0-9_-]{16,}`, `gh[pousr]_[A-Za-z0-9]{30,}`, `github_pat_[A-Za-z0-9_]{30,}`, `AKIA[0-9A-Z]{16}`,
-	`AIza[A-Za-z0-9_-]{30,}`, `xox[abprs]-[A-Za-z0-9-]{10,}`, `Bearer [A-Za-z0-9._~+/-]{20,}=*`,
+	`AIza[A-Za-z0-9_-]{30,}`, `hf_[A-Za-z0-9]{30,}`, `gsk_[A-Za-z0-9]{40,}`, `xai-[A-Za-z0-9]{40,}`, `glpat-[A-Za-z0-9_-]{20,}`, `xox[abprs]-[A-Za-z0-9-]{10,}`, `Bearer [A-Za-z0-9._~+/-]{20,}=*`,
 }, "|"))
 
 // Redact hides common kinds of API key. It is a safety net, not a guarantee.

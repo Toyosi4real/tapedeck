@@ -74,6 +74,20 @@ func TestUploadsMatchWhateverBoundaryTheLibraryChose(t *testing.T) {
 	}
 }
 
+func TestRedactKnowsTheKeysOfOtherProviders(t *testing.T) {
+	letters := strings.Repeat("aB3d", 20)
+	for _, key := range []string{"hf_" + letters[:34], "gsk_" + letters[:52], "xai-" + letters, "glpat-" + letters[:20]} {
+		if got := string(Redact([]byte("key=" + key + " end"))); got != "key=[redacted] end" {
+			t.Errorf("%s became %s", key, got)
+		}
+	}
+	for _, word := range []string{"hf_transfer", "gsk_build", "xai-sdk-python"} {
+		if got := string(Redact([]byte(word))); got != word {
+			t.Errorf("%s became %s", word, got)
+		}
+	}
+}
+
 func TestRedactLeavesOrdinaryWordsAlone(t *testing.T) {
 	for _, text := range []string{"open the task-management-system-design doc", "see risk-assessment-framework-2026", "a short sk-key"} {
 		if got := string(Redact([]byte(text))); got != text {

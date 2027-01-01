@@ -144,6 +144,14 @@ test('finds secrets even when they were streamed in pieces', () => {
   assert.deepEqual(checkTape(tape).map((p) => [p.call, p.text.split(':')[0]]), [[1, 'looks like it contains a secret'], [2, 'contains an email address'], [4, 'recorded an error (HTTP 400)']]);
 });
 
+test('finds the keys of other providers', () => {
+  const letters = 'aB3d'.repeat(20);
+  for (const key of [`hf_${letters.slice(0, 34)}`, `gsk_${letters.slice(0, 52)}`, `xai-${letters}`, `glpat-${letters.slice(0, 20)}`]) {
+    const tape: Tape = { version: 1, calls: [call({ request: { method: 'POST', path: '/', body: { content: `use ${key}` } } })] };
+    assert.deepEqual(checkTape(tape).map((p) => p.text), [`looks like it contains a secret: ${key.slice(0, 7)}...`]);
+  }
+});
+
 test('finds a secret or an address on a line of its own', () => {
   // In JSON the line break before it is written \n, and that n is not part of the word that follows.
   const content = 'my key:\nsk-ant-api03-abcdefghijklmnop\njo@company.com';
