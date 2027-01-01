@@ -15,7 +15,7 @@ const NAMES: Record<string, string> = { fault: 'fault injected', stopped: 'stopp
 
 export function Overview({ calls, state, runs, onSelect }: { calls: Entry[]; state: ProxyState | null; runs: Resilience[]; onSelect(key: string): void }) {
   const [near, setNear] = useState<Entry | null>(null);
-  if (calls.length === 0) return <Welcome mode={state?.mode ?? 'auto'} />;
+  if (calls.length === 0) return <Welcome mode={state?.mode ?? 'auto'} providers={state?.providers ?? []} />;
   // An attempt that got a fault is not an answer, so it is left out of what replays saved.
   const done = calls.filter((c) => c.status === 'done' && !c.fault?.kind);
   const injected = calls.filter((c) => c.fault?.kind).length;
@@ -46,27 +46,34 @@ export function Overview({ calls, state, runs, onSelect }: { calls: Entry[]; sta
         <div><dt>Stopped</dt><dd>{stopped}<small> call{stopped === 1 ? '' : 's'}</small></dd></div>
       </dl>
       <Rehearsals runs={runs} onSelect={onSelect} />
-      <Connect />
+      <Connect providers={state?.providers ?? []} />
     </div>
   );
 }
 
-const Welcome = ({ mode }: { mode: string }) => (
+const Welcome = ({ mode, providers }: { mode: string; providers: string[] }) => (
   <div className="overview first">
     <Reels progress={0.3} at={0} />
     <h2>Ready to record</h2>
     <p className="lead">Point your app at Tapedeck, then use it as normal. It runs in {mode} mode.</p>
-    <Connect />
+    <Connect providers={providers} />
   </div>
 );
 
-function Connect() {
+const BUILT_IN = ['anthropic', 'openai'];
+
+function Connect({ providers }: { providers: string[] }) {
+  // Only the two libraries have a variable for it. Others are given the address in their settings.
+  const others = providers.filter((p) => !BUILT_IN.includes(p));
   const lines = [['ANTHROPIC_BASE_URL', `${location.origin}/anthropic`], ['OPENAI_BASE_URL', `${location.origin}/openai/v1`]] as const;
   return (
     <section className="connect">
       <h3>Connect an app</h3>
       {lines.map(([name, url]) => (
         <div key={name}><code><b>{name}</b>={url}</code><CopyButton text={`${name}=${url}`} label="Copy" of={name} /></div>
+      ))}
+      {others.map((name) => (
+        <div key={name}><code><b>{name}</b> {location.origin}/{name}</code><CopyButton text={`${location.origin}/${name}`} label="Copy" of={`the address of ${name}`} /></div>
       ))}
     </section>
   );
