@@ -4,6 +4,7 @@ import type { Entry, ProxyState } from './api.ts';
 import { CopyButton } from './Copy.tsx';
 import { Reels } from './Deck.tsx';
 import { money, ms } from './format.ts';
+import { headline, WELCOME } from './headline.ts';
 import { Rehearsals } from './Rehearsal.tsx';
 
 /** Columns on the display. Unused ones stay dark, as on a real machine. */
@@ -29,8 +30,8 @@ export function Overview({ calls, state, runs, onSelect }: { calls: Entry[]; sta
   const focus = near ?? shown.at(-1)!;
   return (
     <div className="overview">
-      <h2>{saved > 0 ? `Replays have saved you ${money(saved)}` : 'Recording. The next run is free.'}</h2>
-      <p className="lead">{replays.length} of {done.length} calls came from tape instead of the provider.</p>
+      <h2>{headline({ mode: state?.mode ?? 'auto', live: live.length, replays: replays.length, saved })}</h2>
+      <p className="lead">{done.length === 0 ? 'Open one on the left to see what became of it.' : `${replays.length} of ${done.length} call${done.length === 1 ? '' : 's'} came from tape instead of the provider.`}</p>
       <section className="meterbridge">
         <header><p>{focus.model || focus.path}<span>{focus.status === 'running' ? 'running now' : focus.fault?.kind ? `fault injected: ${focus.fault.note ?? focus.fault.kind}` : focus.error ? focus.status : `${focus.source === 'live' ? 'paid' : 'saved'} ${focus.costUsd === null ? 'an unknown amount' : money(focus.costUsd)} in ${ms(focus.durationMs)}`}</span></p>
           <ul><li className="live">Live, paid</li><li className="replay">Replayed, free</li>{injected > 0 && <li className="fault">Fault injected</li>}{stopped > 0 && <li className="stopped">Stopped</li>}</ul></header>
@@ -54,8 +55,8 @@ export function Overview({ calls, state, runs, onSelect }: { calls: Entry[]; sta
 const Welcome = ({ mode, providers }: { mode: string; providers: string[] }) => (
   <div className="overview first">
     <Reels progress={0.3} at={0} />
-    <h2>Ready to record</h2>
-    <p className="lead">Point your app at Tapedeck, then use it as normal. It runs in {mode} mode.</p>
+    <h2>{(WELCOME[mode] ?? WELCOME.auto)!.title}</h2>
+    <p className="lead">{(WELCOME[mode] ?? WELCOME.auto)!.text}</p>
     <Connect providers={providers} />
   </div>
 );
