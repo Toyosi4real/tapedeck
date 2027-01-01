@@ -31,7 +31,7 @@ func (m Matcher) Prepare(method, path, rawQuery string, body []byte) (Request, s
 			path += "?" + e
 		}
 	}
-	r := Request{Method: method, Path: path}
+	r := Request{Method: method, Path: string(Redact([]byte(path)))}
 	if len(body) > 0 {
 		if v, err := decode(Redact(body)); err == nil {
 			r.Body = encode(v)

@@ -28,6 +28,17 @@ func TestKeyIgnoresOrderSpacingAndSecrets(t *testing.T) {
 	}
 }
 
+func TestAKeyInTheAddressIsRemoved(t *testing.T) {
+	m := Matcher{}
+	r, a := m.Prepare("GET", "/v1/"+secret+"/models", "token="+secret+"&limit=5", nil)
+	if r.Path != "/v1/[redacted]/models?limit=5&token=[redacted]" {
+		t.Errorf("unexpected address: %s", r.Path)
+	}
+	if _, b := m.Prepare("GET", "/v1/sk-ant-api03-zyxwvutsrqponmlkjihgfedcba/models", "limit=5&token=sk-zyxwvutsrqponmlkjihgfedcba", nil); a != b {
+		t.Error("the same call with another key got another recording")
+	}
+}
+
 func TestUploadsMatchWhateverBoundaryTheLibraryChose(t *testing.T) {
 	m := Matcher{}
 	form := func(boundary, text string) []byte {
