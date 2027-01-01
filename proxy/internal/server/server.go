@@ -122,8 +122,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		host = h
 	}
 	origin := r.Header.Get("Origin")
-	if (host != "localhost" && host != "127.0.0.1") || (origin != "" && origin != "http://"+r.Host) {
-		http.Error(w, "Forbidden", http.StatusForbidden)
+	// Both say why, because an app in a container or a browser meets them too and cannot guess.
+	if host != "localhost" && host != "127.0.0.1" {
+		refuse(w, http.StatusForbidden, "forbidden_host", fmt.Sprintf("Tapedeck only answers to localhost and 127.0.0.1, not to %q. Use one of those in the base address", host))
+		return
+	}
+	if origin != "" && origin != "http://"+r.Host {
+		refuse(w, http.StatusForbidden, "forbidden_origin", fmt.Sprintf("Tapedeck takes no calls from web pages, and this one came from %q. Make the call from your server", origin))
 		return
 	}
 	// A base address that ends in a slash makes paths with two, which the router would answer with a

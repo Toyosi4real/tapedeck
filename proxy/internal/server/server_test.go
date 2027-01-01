@@ -1004,3 +1004,26 @@ func TestARequestThatCannotBeReadIsExplained(t *testing.T) {
 	}
 	resp.Body.Close()
 }
+
+func TestARefusedHostOrWebsiteIsToldWhy(t *testing.T) {
+	r := setup(t, counter(), nil)
+	for _, c := range []struct{ host, origin, want string }{
+		{"host.docker.internal:4141", "", `only answers to localhost and 127.0.0.1, not to \"host.docker.internal\"`},
+		{"localhost:4141", "http://localhost:3000", `takes no calls from web pages, and this one came from \"http://localhost:3000\"`},
+	} {
+		req, _ := http.NewRequest("POST", r.url+"/anthropic/v1/messages", strings.NewReader(`{}`))
+		req.Host = c.host
+		if c.origin != "" {
+			req.Header.Set("Origin", c.origin)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 403 || !strings.Contains(string(body), c.want) || resp.Header.Get("X-Tapedeck") != "refused" {
+			t.Errorf("%d %s", resp.StatusCode, body)
+		}
+	}
+}
