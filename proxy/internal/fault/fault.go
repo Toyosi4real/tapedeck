@@ -196,11 +196,7 @@ func (s spec) plan() (*Plan, error) {
 func (r specRule) rule() (rule, error) {
 	out := rule{fault: Injection{Kind: r.Fault, Times: 1, After: -1}}
 	if !slices.Contains(kinds, r.Fault) {
-		names := make([]string, len(kinds))
-		for i, k := range kinds {
-			names[i] = string(k)
-		}
-		return out, fmt.Errorf("unknown fault %q: use %s", r.Fault, strings.Join(names, ", "))
+		return out, fmt.Errorf("unknown fault %q: use %s", r.Fault, join(kinds, ", "))
 	}
 	if call := strings.TrimSpace(string(r.Call)); call != "" && call != `"all"` {
 		if json.Unmarshal(r.Call, &out.call) != nil || out.call < 1 {
@@ -218,6 +214,21 @@ func (r specRule) rule() (rule, error) {
 	if err := checkDelay(r.DelayMs); err != nil {
 		return out, err
 	}
+	// A setting that the fault does not have would be dropped without a word, and the test would prove
+	// something else than it says.
+	for _, s := range []struct {
+		name  string
+		given bool
+		kinds []Kind
+	}{
+		{"retryAfter", r.RetryAfter != nil, []Kind{RateLimit}},
+		{"delayMs", r.DelayMs != nil, []Kind{SlowStart, Stall}},
+		{"after", r.After != nil, []Kind{Stall, Cut}},
+	} {
+		if s.given && !slices.Contains(s.kinds, r.Fault) {
+			return out, fmt.Errorf("%s does nothing for %s. It goes with %s", s.name, r.Fault, join(s.kinds, " or "))
+		}
+	}
 	if r.RetryAfter != nil {
 		out.fault.RetryAfter = *r.RetryAfter + 1 // kept one higher, so that 0 can mean "not set"
 	}
@@ -231,6 +242,14 @@ func (r specRule) rule() (rule, error) {
 		out.fault.After = *r.After
 	}
 	return out, nil
+}
+
+func join(kinds []Kind, between string) string {
+	names := make([]string, len(kinds))
+	for i, k := range kinds {
+		names[i] = string(k)
+	}
+	return strings.Join(names, between)
 }
 
 func checkRetryAfter(v *int) error {

@@ -188,7 +188,7 @@ For other cases, write rules. This one fails the second call three times and cut
 ] } }
 ```
 
-A rule takes `call` (a number or `"all"`), `fault` (`rate_limit`, `overloaded`, `server_error`, `slow_start`, `stall` or `cut`), `times` (a number or `"always"`), `retryAfter` in seconds, `delayMs` and `after`. Rules can be combined with a scenario, and then they come first. `retryAfter` and `delayMs` can also be set once for the whole plan, as in `{ scenario: 'rate-limit', retryAfter: 0 }`.
+A rule takes `call` (a number or `"all"`), `fault` (`rate_limit`, `overloaded`, `server_error`, `slow_start`, `stall` or `cut`), `times` (a number or `"always"`), `retryAfter` in seconds for a rate limit, `delayMs` for a slow start or a stall, and `after` for a stall or a cut. Rules can be combined with a scenario, and then they come first. `retryAfter` and `delayMs` can also be set once for the whole plan, as in `{ scenario: 'rate-limit', retryAfter: 0 }`.
 
 **The same seed gives the same faults.** If you do not choose a seed, Tapedeck chooses one and prints it with the failure:
 

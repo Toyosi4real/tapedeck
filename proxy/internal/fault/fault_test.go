@@ -113,6 +113,9 @@ func TestMistakesAreExplained(t *testing.T) {
 		`{"rules":[{"fault":"rate_limit","retryAfter":61}]}`:    "retryAfter must be from 0 to 60 seconds",
 		`{"scenario":"slow-start","delayMs":60001}`:             "delayMs must be from 0 to 60000",
 		`{"rules":[{"fault":"cut","after":-1}]}`:                "after cannot be negative",
+		`{"rules":[{"fault":"overloaded","retryAfter":5}]}`:     "fault rule 1: retryAfter does nothing for overloaded. It goes with rate_limit",
+		`{"rules":[{"fault":"cut","delayMs":5}]}`:               "delayMs does nothing for cut. It goes with slow_start or stall",
+		`{"rules":[{"fault":"slow_start","after":2}]}`:          "after does nothing for slow_start. It goes with stall or cut",
 	} {
 		if _, err := Parse(json.RawMessage(raw)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v, want %q", raw, err, want)
