@@ -99,6 +99,9 @@ func TestPriceFilesAddModelsAndAreChecked(t *testing.T) {
 	if _, err := LoadPrices(write(`{"my-model": {"input": 1, "output": 2, "longAbove": 1000}}`)); err == nil || !strings.Contains(err.Error(), "needs longTimes") {
 		t.Errorf("long prompts were made free: %v", err)
 	}
+	if _, err := LoadPrices(write(`{"my-model": {"input": 1, "output": 2, "longTimes": 2}}`)); err == nil || !strings.Contains(err.Error(), "needs longAbove") {
+		t.Errorf("a dearer price for long prompts was dropped without a word: %v", err)
+	}
 	for _, missing := range []string{`null`, `{}`, `{"input": 1}`, `{"output": 2}`, `{"input": 1, "output": null}`} {
 		if _, err := LoadPrices(write(`{"my-model": ` + missing + `}`)); err == nil || !strings.Contains(err.Error(), `"my-model" need both input and output`) {
 			t.Errorf("%s was read as free: %v", missing, err)

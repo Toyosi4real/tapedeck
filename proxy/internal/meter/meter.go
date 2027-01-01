@@ -89,6 +89,9 @@ func LoadPrices(file string) (Prices, error) {
 		if price.LongAbove > 0 && price.LongTimes == 0 {
 			return nil, fmt.Errorf("%s: %q sets longAbove, so it needs longTimes too", file, model)
 		}
+		if price.LongTimes > 0 && price.LongAbove == 0 {
+			return nil, fmt.Errorf("%s: %q sets longTimes, so it needs longAbove too: the number of tokens from which it counts", file, model)
+		}
 	}
 	return p, nil
 }
