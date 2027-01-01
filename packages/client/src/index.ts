@@ -66,7 +66,7 @@ export class Tapedeck {
 
   /** Starts a proxy on a free port. It stops by itself when this program ends, even after a crash. */
   static async start(o: Options = {}): Promise<Tapedeck> {
-    const binary = o.binary ?? process.env.TAPEDECK_BIN ?? 'tapedeck';
+    const binary = o.binary || process.env.TAPEDECK_BIN || 'tapedeck'; // a variable that is set to nothing counts as not set
     const args = ['--child', '--port', '0', '--tapes', o.tapes ?? 'tapes'];
     if (o.budgetUsd !== undefined) args.push('--budget', String(o.budgetUsd));
     if (o.speed !== undefined) args.push('--speed', String(o.speed));

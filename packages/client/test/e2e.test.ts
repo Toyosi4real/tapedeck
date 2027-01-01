@@ -115,6 +115,12 @@ test('the proxy ends with the program that started it, even after a crash', asyn
 
 test('a missing or broken proxy gives a useful error', async () => {
   await assert.rejects(Tapedeck.start({ binary: '/nowhere/tapedeck' }), /Could not find the Tapedeck proxy/);
+  const { TAPEDECK_BIN, PATH } = process.env;
+  Object.assign(process.env, { TAPEDECK_BIN: '', PATH: '/nowhere' });
+  try { await assert.rejects(Tapedeck.start(), /Could not find the Tapedeck proxy at "tapedeck"/); } finally {
+    if (TAPEDECK_BIN === undefined) delete process.env.TAPEDECK_BIN; else process.env.TAPEDECK_BIN = TAPEDECK_BIN;
+    process.env.PATH = PATH;
+  }
   await assert.rejects(Tapedeck.start({ binary, upstreams: { 'Bad Name': 'x' } }), /--upstream needs name=url/);
   const deck = await Tapedeck.start({ binary });
   const taken = await promisify(execFile)(binary, ['--port', new URL(deck.url).port]).then(() => '', (e: { stderr: string }) => e.stderr);
