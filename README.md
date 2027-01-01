@@ -69,6 +69,13 @@ If long prompts cost more, add `"longAbove": 200000, "longTimes": 2` to charge t
 
 ## Use it in tests
 
+After `npm run build`, install the helper for your language in your own project, from the folder that holds Tapedeck:
+
+```sh
+npm install --save-dev /path/to/tapedeck/packages/client   # TypeScript, and the tapedeck-tools command
+pip install /path/to/tapedeck/python                       # Python, with the pytest plugin
+```
+
 Set `TAPEDECK_BIN` to the path of `bin/tapedeck`. Tests use `auto` mode, or `replay` when `CI` is set to anything but `0` or `false`. `TAPEDECK_MODE` overrides both.
 
 **TypeScript**
