@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,6 +111,8 @@ func (s *Server) Close() error {
 	return err
 }
 
+var doubleSlash = regexp.MustCompile(`//+`)
+
 // ServeHTTP turns away other websites. Checking Host stops DNS rebinding, and checking Origin
 // stops a page from reading tapes or sending calls through a visitor's proxy.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -121,6 +124,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if (host != "localhost" && host != "127.0.0.1") || (origin != "" && origin != "http://"+r.Host) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
+	}
+	// A base address that ends in a slash makes paths with two, which the router would answer with a
+	// redirect. Not every app follows one with its request still whole.
+	if path := r.URL.EscapedPath(); strings.Contains(path, "//") {
+		address := *r.URL
+		address.RawPath = doubleSlash.ReplaceAllString(path, "/")
+		address.Path, _ = url.PathUnescape(address.RawPath)
+		r = r.WithContext(r.Context())
+		r.URL = &address
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !strings.HasPrefix(r.URL.Path, "/s/") {

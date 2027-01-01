@@ -412,6 +412,8 @@ func TestASlashInsideANameReachesTheProviderAsItWasSent(t *testing.T) {
 		session + "/v1/models/org%2Fmodel": "/v1/models/org%2Fmodel",
 		"/based/v1/models/a%2Fb%20c:gen":   "/api/v1/models/a%2Fb%20c:gen",
 		"/based/v1/files/":                 "/api/v1/files/",
+		"/based//v1///list":                "/api/v1/list",
+		"/based//v1/get/https:%2F%2Fa":     "/api/v1/get/https:%2F%2Fa",
 	} {
 		for range 2 { // live, then from the tape
 			if _, got := r.post(path, `{}`); got != want {
@@ -419,7 +421,7 @@ func TestASlashInsideANameReachesTheProviderAsItWasSent(t *testing.T) {
 			}
 		}
 	}
-	if r.hits.Load() != 5 {
+	if r.hits.Load() != 7 {
 		t.Fatalf("%d calls reached the provider, want 5", r.hits.Load())
 	}
 }
@@ -966,5 +968,18 @@ func TestTidyingUpPassesTheSpendingLimit(t *testing.T) {
 		if resp.StatusCode != c.want {
 			t.Errorf("%s %s got %d, want %d", c.method, c.path, resp.StatusCode, c.want)
 		}
+	}
+}
+
+func TestABaseAddressMayEndInASlash(t *testing.T) {
+	r := setup(t, counter(), nil)
+	app := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := app.Post(r.url+"/anthropic//v1/messages", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("got %d", resp.StatusCode)
 	}
 }
