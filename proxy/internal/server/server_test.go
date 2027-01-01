@@ -378,7 +378,7 @@ func TestUnknownProvidersAreNamed(t *testing.T) {
 	}
 	path, _ := r.session("a", Auto)
 	status, body = r.post(strings.Replace(path, "/anthropic/", "/gemini/", 1), `{}`)
-	if status != 404 || !strings.Contains(body, "tapedeck_unknown_provider") {
+	if status != 404 || !strings.Contains(body, "tapedeck_unknown_provider") || !strings.Contains(body, `It knows anthropic. Add others with --upstream`) {
 		t.Fatalf("%d %s", status, body)
 	}
 	read := func(path string) (int, string) {

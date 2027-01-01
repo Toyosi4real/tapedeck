@@ -93,7 +93,7 @@ func New(c Config) (*Server, error) {
 		_, missing := fs.Stat(c.UI, file)
 		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || (file != "" && missing != nil) {
 			name, _, _ := strings.Cut(file, "/")
-			refuse(w, http.StatusNotFound, "unknown_provider", fmt.Sprintf("Tapedeck has no provider called %q. It knows %s. Add others with --upstream", name, strings.Join(s.providers(), ", ")))
+			s.unknownProvider(w, name)
 			return
 		}
 		files.ServeHTTP(w, r)
@@ -142,6 +142,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
+func (s *Server) unknownProvider(w http.ResponseWriter, name string) {
+	refuse(w, http.StatusNotFound, "unknown_provider", fmt.Sprintf("Tapedeck has no provider called %q. It knows %s. Add others with --upstream", name, strings.Join(s.providers(), ", ")))
+}
+
 func (s *Server) proxySession(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	ses := s.sessions[r.PathValue("session")]
@@ -152,7 +156,7 @@ func (s *Server) proxySession(w http.ResponseWriter, r *http.Request) {
 	}
 	provider := r.PathValue("provider")
 	if s.Upstreams[provider] == nil {
-		refuse(w, http.StatusNotFound, "unknown_provider", fmt.Sprintf("Tapedeck has no provider called %q", provider))
+		s.unknownProvider(w, provider)
 		return
 	}
 	s.proxy(w, r, ses, provider)
