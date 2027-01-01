@@ -198,10 +198,15 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, ses *session, pro
 	s.forward(w, r, ses, d, key, body, reserved, started)
 }
 
-// free reports whether a call costs nothing whatever its size. Counting tokens is asked about by the
+// free reports whether a call costs nothing whatever its size: reading, deleting a file that was
+// uploaded, and counting tokens, which OpenAI does at /responses/input_tokens. Counting tokens is asked about by the
 // path alone: the beta version of it ends in ?beta=true.
 func free(r *http.Request) bool {
-	return r.Method == http.MethodGet || strings.HasSuffix(r.URL.Path, "/count_tokens")
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodDelete:
+		return true
+	}
+	return strings.HasSuffix(r.URL.Path, "/count_tokens") || strings.HasSuffix(r.URL.Path, "/responses/input_tokens")
 }
 
 // sentPath is the part of the address that belongs to the provider, with its escapes as the app sent them.

@@ -945,3 +945,26 @@ func TestPassModeDoesNotReadTheTape(t *testing.T) {
 		t.Fatalf("%d %s", status, got)
 	}
 }
+
+func TestTidyingUpPassesTheSpendingLimit(t *testing.T) {
+	r := setup(t, counter(), func(c *Config) { c.Budget = meter.NewBudget(0.000001) })
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{"DELETE", "/anthropic/v1/files/file_1", 200},
+		{"HEAD", "/anthropic/v1/models", 200},
+		{"POST", "/anthropic/v1/responses/input_tokens", 200},
+		{"POST", "/anthropic/v1/responses", 402},
+	} {
+		req, _ := http.NewRequest(c.method, r.url+c.path, nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != c.want {
+			t.Errorf("%s %s got %d, want %d", c.method, c.path, resp.StatusCode, c.want)
+		}
+	}
+}
