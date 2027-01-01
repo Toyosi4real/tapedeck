@@ -47,6 +47,10 @@ await new Promise<void>((resolve) => provider.listen(0, '127.0.0.1', resolve));
 const port = Number(process.env.PORT ?? 4141);
 const tapes = await mkdtemp(path.join(os.tmpdir(), 'tapedeck-demo-'));
 const deck = spawn(path.join(import.meta.dirname, '../bin/tapedeck'), ['--port', String(port), '--tapes', tapes, '--tape', 'support-bot', '--budget', '0.015', '--upstream', `anthropic=http://127.0.0.1:${(provider.address() as { port: number }).port}`], { stdio: ['ignore', 'ignore', 'inherit'] });
+deck.once('error', (error: NodeJS.ErrnoException) => {
+  console.error(error.code === 'ENOENT' ? 'The proxy is not built yet. Run npm run build first.' : error.message);
+  process.exit(1);
+});
 deck.once('exit', (code) => process.exit(code ?? 0));
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => deck.kill('SIGTERM'));
 
