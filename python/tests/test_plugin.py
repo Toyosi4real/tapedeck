@@ -105,6 +105,30 @@ def test_a_test_that_did_not_get_to_its_end_keeps_the_old_tape(project, provider
     assert provider.calls == 4
 
 
+def test_a_test_that_passes_when_it_is_run_again_keeps_its_recording(project, provider, pytester):
+    conftest = pytester.path / "conftest.py"
+    conftest.write_text(
+        conftest.read_text()
+        + """
+from _pytest.runner import runtestprotocol
+
+def pytest_runtest_protocol(item, nextitem):
+    # What plugins such as pytest-rerunfailures do.
+    for _ in range(2):
+        item._initrequest()
+        reports = runtestprotocol(item, nextitem=nextitem, log=False)
+        if not any(r.failed for r in reports):
+            break
+    for report in reports:
+        item.ihook.pytest_runtest_logreport(report=report)
+    return True
+"""
+    )
+    project("def test_a(ask): assert ask() == 2", "--tapedeck-mode=record").assert_outcomes(passed=1)
+    project("def test_a(ask): assert ask() == 2", "--tapedeck-mode=replay").assert_outcomes(passed=1)
+    assert provider.calls == 2
+
+
 def test_tests_can_share_a_named_tape(project, provider):
     project(
         """

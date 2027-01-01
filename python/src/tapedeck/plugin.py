@@ -124,6 +124,7 @@ def tape(request: pytest.FixtureRequest, tapedeck: Tapedeck) -> Iterator[Session
     mode = request.config.getoption("--tapedeck-mode") or marked_mode or default_mode()
     faults = marked_faults or request.config.getoption("--tapedeck-faults")
     seed = request.config.getoption("--tapedeck-seed")
+    request.node.stash[_failed] = False  # a plugin that runs failed tests again uses the same test twice
     session = tapedeck.session(name, mode, faults, marked_seed if seed is None else seed)
     if session.faults:
         # Shown with a failure, so that a test that only fails on some days can be run again as it was.
