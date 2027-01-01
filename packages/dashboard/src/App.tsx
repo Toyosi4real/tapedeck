@@ -34,7 +34,8 @@ export function App() {
   }, []);
   const [pinned, setPinned] = useState<Recording | null>(null);
   const finished = calls.filter((c) => c.status !== 'running').length;
-  const { data: state } = useLoaded(`${finished}:${connected}`, api.state);
+  // Asked again when a call starts too, because that is when its worst case is set aside.
+  const { data: state } = useLoaded(`${calls[0]?.id}:${finished}:${connected}`, api.state);
   // A run can end without any call changing, so an open one is asked about again now and then.
   const [tick, setTick] = useState(0);
   const faults = calls.filter((c) => c.fault).map((c) => `${c.id}${c.status}${c.fault!.next ?? ''}`).join();
