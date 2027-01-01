@@ -164,6 +164,8 @@ test('finds a secret or an address on a line of its own', () => {
 test('does not take git addresses or image names for email addresses', () => {
   const said = (content: string) => checkTape({ version: 1, calls: [call({ request: { method: 'POST', path: '/', body: { content } } })] }).map((p) => p.text);
   for (const fine of ['git clone git@github.com:acme/app.git', 'origin git@git.acme.co.uk:team/app (fetch)', 'use logo@2x.png and icon@3x.webp', 'npm install react@19.3.0']) assert.deepEqual(said(fine), [], fine);
+  for (const nobody of ['sam@shop.test', 'sam@mail.example.com', 'sam@shop.example, or her', 'write to sam@shop.invalid.']) assert.deepEqual(said(nobody), [], nobody);
+  for (const real of ['sam@shop.testing.io', 'sam@my.example.company.com', 'sam@attest.com']) assert.equal(said(real).length, 1, real);
   assert.deepEqual(said('git@github.com:acme/app.git belongs to jo@company.com: ask her'), ['contains an email address: jo@company.com']);
   assert.deepEqual(said('write to git@acme.dev.'), ['contains an email address: git@acme.dev']);
 });
