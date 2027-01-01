@@ -186,7 +186,9 @@ function Tapes({ open, refresh, onOpen, selected, onSelect }: { open: string | n
         {shown?.map((t) => (
           <li key={t.name}>
             <button className="row tape" aria-expanded={open === t.name} disabled={!!t.error} onClick={() => onOpen(open === t.name ? null : t.name)}>
-              <span className="name" title={t.name}>{t.name}</span><span className="num">{t.calls} call{t.calls === 1 ? '' : 's'}</span>
+              <span className="name" title={t.name}>{t.name.slice(t.name.lastIndexOf('/') + 1)}</span><span className="num">{t.calls} call{t.calls === 1 ? '' : 's'}</span>
+            {/* On a line of its own: in front, the folder would push the name of the test out of sight. */}
+            {t.name.includes('/') && <span className="sub">{t.name.slice(0, t.name.lastIndexOf('/'))}</span>}
               {t.error && <span className="sub error">{t.error}</span>}
             </button>
             {open === t.name && tape?.name === t.name && (
