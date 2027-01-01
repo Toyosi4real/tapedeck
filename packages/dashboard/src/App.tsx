@@ -119,21 +119,30 @@ function Meter({ state }: { state: ProxyState }) {
   );
 }
 
+/** The field above a list. Escape empties it before it does anything else. */
+function Find({ label, hint, query, onQuery, count }: { label: string; hint: string; query: string; onQuery(query: string): void; count: string }) {
+  return (
+    <div className="find">
+      <input type="search" value={query} onChange={(e) => onQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); onQuery(''); } }} placeholder={hint} aria-label={label} />
+      {query.trim() && <p role="status">{count}</p>}
+    </div>
+  );
+}
+
+const wordsOf = (query: string): string[] => query.toLowerCase().split(/\s+/).filter(Boolean);
+
 function Calls({ calls, selected, onSelect }: { calls: Entry[]; selected: string | null; onSelect(key: string): void }) {
   const [query, setQuery] = useState('');
   if (calls.length === 0) return <p className="none">Calls appear here as your app makes them.</p>;
   // Every word has to be somewhere in what the row shows, so "replay opus" finds replays of that model.
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = wordsOf(query);
   const shown = words.length === 0 ? calls : calls.filter((c) => {
     const text = [c.model, c.path, c.tape, c.provider, c.source, c.status, c.http || '', c.error ?? '', c.fault ? `fault ${c.fault.kind ? faultLabel(c) : ''} ${whatNext(c)}` : ''].join(' ').toLowerCase();
     return words.every((w) => text.includes(w));
   });
   return (
     <>
-      <div className="find">
-        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery(''); } }} placeholder="Find by model, tape or status" aria-label="Find calls" />
-        {words.length > 0 && <p role="status">{shown.length} of {calls.length}</p>}
-      </div>
+      <Find label="Find calls" hint="Find by model, tape or status" query={query} onQuery={setQuery} count={`${shown.length} of ${calls.length}`} />
       {shown.length === 0 && <p className="none">No call matches. Try a model, a tape, or a word such as replay, live, blocked or fault.</p>}
       <ul className="rows">
         {shown.map((c) => (
@@ -157,29 +166,40 @@ function Badge({ entry }: { entry: Entry }) {
   return <span className={`badge ${entry.source}`}>{entry.source}{entry.http >= 400 ? ` ${entry.http}` : ''}</span>;
 }
 
+/** So few can be seen at a glance. With a tape for each test there are soon hundreds. */
+const FEW_TAPES = 8;
+
 function Tapes({ open, refresh, onOpen, selected, onSelect }: { open: string | null; refresh: number; onOpen(name: string | null): void; selected: string | null; onSelect(key: string): void }) {
   const { data: tapes, error } = useLoaded(`${refresh}`, api.tapes);
   const { data: tape } = useLoaded(`${open}:${refresh}`, async () => (open ? { name: open, ...(await api.tape(open)) } : null));
+  const [query, setQuery] = useState('');
   if (error) return <p className="error pad">{error}</p>;
   if (tapes?.length === 0) return <p className="none">No tapes yet. Calls are saved here once they finish.</p>;
+  const many = !!tapes && tapes.length > FEW_TAPES;
+  const words = many ? wordsOf(query) : [];
+  const shown = tapes?.filter((t) => words.every((w) => `${t.name} ${t.error ?? ''}`.toLowerCase().includes(w)));
   return (
-    <ul className="rows">
-      {tapes?.map((t) => (
-        <li key={t.name}>
-          <button className="row tape" aria-expanded={open === t.name} disabled={!!t.error} onClick={() => onOpen(open === t.name ? null : t.name)}>
-            <span className="name">{t.name}</span><span className="num">{t.calls} call{t.calls === 1 ? '' : 's'}</span>
-            {t.error && <span className="sub error">{t.error}</span>}
-          </button>
-          {open === t.name && tape?.name === t.name && (
-            <ul>{tape.calls.map((c, i) => (
-              <li key={i}><button className="row nested" data-key={`tape:${t.name}:${i}`} aria-current={selected === `tape:${t.name}:${i}` || undefined} onClick={() => onSelect(`tape:${t.name}:${i}`)}>
-                <span className="name">{i + 1}. {c.model ?? c.request.path}</span><span className="num">{c.costUsd !== undefined && money(c.costUsd)}</span>
-              </button></li>
-            ))}</ul>
-          )}
-        </li>
-      ))}
-    </ul>
+    <>
+      {many && <Find label="Find tapes" hint="Find by name" query={query} onQuery={setQuery} count={`${shown!.length} of ${tapes!.length}`} />}
+      {shown?.length === 0 && <p className="none">No tape has a name like that.</p>}
+      <ul className="rows">
+        {shown?.map((t) => (
+          <li key={t.name}>
+            <button className="row tape" aria-expanded={open === t.name} disabled={!!t.error} onClick={() => onOpen(open === t.name ? null : t.name)}>
+              <span className="name" title={t.name}>{t.name}</span><span className="num">{t.calls} call{t.calls === 1 ? '' : 's'}</span>
+              {t.error && <span className="sub error">{t.error}</span>}
+            </button>
+            {open === t.name && tape?.name === t.name && (
+              <ul>{tape.calls.map((c, i) => (
+                <li key={i}><button className="row nested" data-key={`tape:${t.name}:${i}`} aria-current={selected === `tape:${t.name}:${i}` || undefined} onClick={() => onSelect(`tape:${t.name}:${i}`)}>
+                  <span className="name">{i + 1}. {c.model ?? c.request.path}</span><span className="num">{c.costUsd !== undefined && money(c.costUsd)}</span>
+                </button></li>
+              ))}</ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
