@@ -71,6 +71,9 @@ export function App() {
   const recording = loaded?.key === selected ? loaded?.recording : null;
   // By what it is, not by identity: a call that is opened again is loaded again, and must not be compared with itself.
   const isPinned = !!pinned && pinned.title === recording?.title && pinned.at === recording.at;
+  // Names the tab, and the entries in the list behind the Back button.
+  const heading = !recording ? '' : pinned && !isPinned ? `${pinned.title} and ${recording.title}` : recording.title;
+  useEffect(() => { document.title = heading ? `${heading} - Tapedeck` : 'Tapedeck'; }, [heading]);
 
   return (
     <div className={selected ? 'app open' : 'app'}>
