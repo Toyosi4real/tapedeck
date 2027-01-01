@@ -98,6 +98,10 @@ async function diff(oldFile: string, newFile: string): Promise<number> {
   return changed ? 1 : 0;
 }
 
+// Piped into a program that stops reading, such as head, which is no reason for a stack trace. The
+// work goes on without an audience, because its exit code still has to be right.
+process.stdout.on('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'EPIPE') throw error; });
+
 try {
   // Inside the try, so an option that does not exist is answered in a line and not with a stack trace.
   const { positionals: [command, ...rest], values } = parseArgs({ allowPositionals: true, options: { help: { type: 'boolean', short: 'h' } } });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -251,6 +252,17 @@ test('command line: check, show and diff', async () => {
   const moved = await run('diff', 'a.tape.json', 'd.tape.json');
   assert.match(moved.out, /^Call 1 is only in d\.tape\.json\nCall 2, which was call 1\n {4}\[-red-\]\{\+blue\+\} car\n2 calls changed\n$/);
   await fs.rm(path.join(dir, 'd.tape.json'));
+  // Whoever reads the output may stop early.
+  await fs.writeFile(path.join(dir, 'long.tape.json'), JSON.stringify({ version: 1, calls: Array.from({ length: 5000 }, () => answer('word '.repeat(50))) }));
+  for (const [args, wanted] of [[['show', 'long.tape.json'], 0], [['diff', 'long.tape.json', 'a.tape.json'], 1]] as const) {
+    const reading = spawn(process.execPath, [path.join(import.meta.dirname, '../src/cli.ts'), ...args], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    let complaint = '';
+    reading.stderr.on('data', (d: Buffer) => { complaint += d.toString(); });
+    reading.stdout.once('data', () => reading.stdout.destroy());
+    const [code] = await once(reading, 'close');
+    assert.deepEqual([code, complaint], [wanted, ''], args[0]);
+  }
+  await fs.rm(path.join(dir, 'long.tape.json'));
   // Two recordings can differ in nothing but how the provider refused.
   const refused = (status: number, message: string) => call({ response: { status, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }) }] } });
   await fs.writeFile(path.join(dir, 'e1.tape.json'), JSON.stringify({ version: 1, calls: [refused(400, 'max_tokens is too large')] }));
