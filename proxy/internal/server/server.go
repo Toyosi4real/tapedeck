@@ -573,9 +573,10 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, ses *session, d
 	}
 }
 
-// Overloads, rate limits and bad keys say nothing about the app, so they are never recorded.
+// Overloads, rate limits and bad keys say nothing about the app, so they are never recorded. Nor is a
+// redirect: where it leads is in a header, and a tape holds none.
 func worthKeeping(status int) bool {
-	return status < 500 && status != 401 && status != 403 && status != 408 && status != 429
+	return status < 500 && (status < 300 || status >= 400) && status != 401 && status != 403 && status != 408 && status != 429
 }
 
 // refuse answers in a shape that both providers' libraries can read, and asks them not to retry.

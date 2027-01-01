@@ -1027,3 +1027,21 @@ func TestARefusedHostOrWebsiteIsToldWhy(t *testing.T) {
 		}
 	}
 }
+
+func TestRedirectsReachTheAppButNotTheTape(t *testing.T) {
+	r := setup(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "https://files.example.com/1")
+		w.WriteHeader(302)
+	}, nil)
+	app := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for range 2 { // from a tape, the second would lead nowhere
+		resp, err := app.Get(r.url + "/anthropic/v1/files/1/content")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 302 || resp.Header.Get("Location") != "https://files.example.com/1" {
+			t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+		}
+	}
+}
