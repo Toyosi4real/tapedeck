@@ -63,6 +63,19 @@ func LoadPrices(file string) (Prices, error) {
 		if _ = json.Unmarshal(raw, &given); given.Input == nil || given.Output == nil {
 			return nil, fmt.Errorf("%s: the prices of %q need both input and output. Write 0 for one that is free", file, model)
 		}
+		// Cached tokens that were given no price would be free and get past the limit. They count as
+		// ordinary input, which is the most that reading a cache costs.
+		var cache struct{ CacheRead, CacheWrite5m, CacheWrite1h *float64 }
+		_ = json.Unmarshal(raw, &cache)
+		if cache.CacheRead == nil {
+			price.CacheRead = price.Input
+		}
+		if cache.CacheWrite5m == nil {
+			price.CacheWrite5m = price.Input
+		}
+		if cache.CacheWrite1h == nil {
+			price.CacheWrite1h = price.CacheWrite5m
+		}
 		p[model] = price
 	}
 	// A negative price would lower the amount spent and let calls past the limit.

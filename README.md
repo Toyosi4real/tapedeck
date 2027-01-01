@@ -57,7 +57,7 @@ export OPENAI_BASE_URL=http://localhost:4141/openai/v1
 | `--faults` | make replayed calls fail as providers do, by the name of a scenario from [Rehearse a bad day](#rehearse-a-bad-day) |
 | `--seed` | number that decides the faults, so a run can be repeated exactly |
 
-A prices file gives dollars for each million tokens. Only `input` and `output` are needed, and a pinned version such as `my-model-20260115` costs the same as `my-model` unless it is listed itself:
+A prices file gives dollars for each million tokens. Only `input` and `output` are needed: cached tokens without a price of their own cost the same as `input`. A pinned version such as `my-model-20260115` costs the same as `my-model` unless it is listed itself:
 
 ```json
 {

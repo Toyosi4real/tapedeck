@@ -83,6 +83,13 @@ func TestPriceFilesAddModelsAndAreChecked(t *testing.T) {
 	if got, ok := p.Cost("my-model", &tape.Usage{Input: 1e6, Output: 1e6}); !ok || got != 3 {
 		t.Errorf("got %v, want 3", got)
 	}
+	if got, _ := p.Cost("my-model", &tape.Usage{CacheRead: 1e6, CacheWrite5m: 1e6, CacheWrite1h: 1e6}); got != 3 {
+		t.Errorf("cached tokens without a price of their own cost %v, want 3", got)
+	}
+	own, err := LoadPrices(write(`{"my-model": {"input": 1, "output": 2, "cacheRead": 0, "cacheWrite5m": 1.25}}`))
+	if got, _ := own.Cost("my-model", &tape.Usage{CacheRead: 1e6, CacheWrite1h: 1e6}); err != nil || got != 1.25 {
+		t.Errorf("got %v, want 1.25: %v", got, err)
+	}
 	if _, ok := p["claude-opus-5-6"]; !ok {
 		t.Error("the built-in prices were lost")
 	}
