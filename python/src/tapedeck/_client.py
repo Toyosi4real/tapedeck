@@ -114,6 +114,9 @@ class Tapedeck:
         except FileNotFoundError:
             self._errors.close()
             raise TapedeckError(f"Could not find the Tapedeck proxy at {binary!r}. Build it, then set TAPEDECK_BIN to its path.") from None
+        except OSError as error:  # a folder, or a file that is not a program
+            self._errors.close()
+            raise TapedeckError(f"Could not start the Tapedeck proxy at {binary!r}: {error.strerror}. TAPEDECK_BIN needs the path of the program itself.") from None
         assert self._process.stdout is not None
         line = self._process.stdout.readline()
         if not line:
@@ -122,7 +125,11 @@ class Tapedeck:
             message = self._errors.read().decode(errors="replace").strip()
             self.close()
             raise TapedeckError(message or "The Tapedeck proxy did not start")
-        self.url: str = json.loads(line)["url"]
+        try:
+            self.url: str = json.loads(line)["url"]
+        except (ValueError, KeyError, TypeError):
+            self.close()
+            raise TapedeckError(f"{binary!r} is not the Tapedeck proxy. It printed {line.decode(errors='replace').strip()!r}") from None
 
     def _get(self, path: str) -> Any:
         return self._send(urllib.request.Request(f"{self.url}/_tapedeck/{path}"))

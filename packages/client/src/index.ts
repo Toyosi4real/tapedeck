@@ -80,9 +80,9 @@ export class Tapedeck {
     const lines = createInterface({ input: child.stdout });
     const url = await new Promise<string>((resolve, reject) => {
       lines.once('line', (line) => {
-        try { resolve((JSON.parse(line) as { url: string }).url); } catch { reject(new Error(`Unexpected output from ${binary}: ${line}`)); }
+        try { resolve((JSON.parse(line) as { url: string }).url); } catch { reject(new Error(`"${binary}" is not the Tapedeck proxy. It printed "${line}"`)); }
       });
-      child.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'ENOENT' ? new Error(`Could not find the Tapedeck proxy at "${binary}". Build it, then set TAPEDECK_BIN to its path.`) : e));
+      child.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'ENOENT' ? new Error(`Could not find the Tapedeck proxy at "${binary}". Build it, then set TAPEDECK_BIN to its path.`) : new Error(`Could not start the Tapedeck proxy at "${binary}" (${e.code}). TAPEDECK_BIN needs the path of the program itself.`, { cause: e })));
       child.once('close', (code) => reject(new Error(stderr.trim() || `The Tapedeck proxy stopped with code ${code}`)));
     });
     // The proxy must not keep this program running once its own work is done.

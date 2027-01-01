@@ -115,6 +115,8 @@ test('the proxy ends with the program that started it, even after a crash', asyn
 
 test('a missing or broken proxy gives a useful error', async () => {
   await assert.rejects(Tapedeck.start({ binary: '/nowhere/tapedeck' }), /Could not find the Tapedeck proxy/);
+  await assert.rejects(Tapedeck.start({ binary: root }), /Could not start the Tapedeck proxy at ".*" \(EACCES\)/);
+  await assert.rejects(Tapedeck.start({ binary: 'echo' }), /"echo" is not the Tapedeck proxy\. It printed "--child/);
   const { TAPEDECK_BIN, PATH } = process.env;
   Object.assign(process.env, { TAPEDECK_BIN: '', PATH: '/nowhere' });
   try { await assert.rejects(Tapedeck.start(), /Could not find the Tapedeck proxy at "tapedeck"/); } finally {

@@ -337,6 +337,10 @@ def test_a_session_can_be_used_without_pytest(provider, tmp_path):
 def test_errors_are_clear(tmp_path):
     with pytest.raises(TapedeckError, match="Could not find the Tapedeck proxy"):
         Tapedeck(binary="/nowhere/tapedeck")
+    with pytest.raises(TapedeckError, match="Could not start the Tapedeck proxy at .*: Permission denied"):
+        Tapedeck(binary=str(tmp_path))
+    with pytest.raises(TapedeckError, match="'echo' is not the Tapedeck proxy. It printed '--child"):
+        Tapedeck(binary="echo")
     with pytest.raises(TapedeckError, match="--upstream needs name=url"):
         Tapedeck(str(tmp_path), binary=BINARY, upstreams={"Bad Name": "x"})
     with Tapedeck(str(tmp_path), binary=BINARY) as deck:
