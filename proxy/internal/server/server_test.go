@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1043,5 +1044,29 @@ func TestRedirectsReachTheAppButNotTheTape(t *testing.T) {
 		if resp.StatusCode != 302 || resp.Header.Get("Location") != "https://files.example.com/1" {
 			t.Fatalf("%d %v", resp.StatusCode, resp.Header)
 		}
+	}
+}
+
+func TestAnOpenDashboardDoesNotHoldUpTheEnd(t *testing.T) {
+	r := setup(t, counter(), nil)
+	front := &http.Server{Handler: r.srv}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = front.Serve(listener) }()
+	resp, err := http.Get("http://" + listener.Addr().String() + "/_tapedeck/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	r.srv.EndEvents()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := front.Shutdown(ctx); err != nil {
+		t.Fatalf("the dashboard kept the server waiting: %v", err)
+	}
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatalf("the events broke off: %v", err)
 	}
 }

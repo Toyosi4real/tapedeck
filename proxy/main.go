@@ -165,10 +165,11 @@ func run() error {
 		return err
 	case <-ctx.Done():
 	}
+	srv.EndEvents()
 	grace, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if h.Shutdown(grace) != nil {
-		_ = h.Close() // open dashboards and unfinished streams
+		_ = h.Close() // unfinished streams
 	}
 	return srv.Close()
 }

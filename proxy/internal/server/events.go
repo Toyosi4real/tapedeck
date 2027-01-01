@@ -68,6 +68,7 @@ type feed struct {
 	next    int64
 	entries []*detail
 	readers map[chan []byte]bool
+	closed  bool
 }
 
 func newFeed() *feed { return &feed{readers: map[chan []byte]bool{}} }
@@ -111,7 +112,11 @@ func (f *feed) subscribe() ([]Entry, chan []byte, func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ch := make(chan []byte, 256)
-	f.readers[ch] = true
+	if f.closed {
+		close(ch)
+	} else {
+		f.readers[ch] = true
+	}
 	past := make([]Entry, len(f.entries))
 	for i, d := range f.entries {
 		past[i] = d.Entry
@@ -123,6 +128,17 @@ func (f *feed) subscribe() ([]Entry, chan []byte, func()) {
 			delete(f.readers, ch)
 			close(ch)
 		}
+	}
+}
+
+// close ends every open stream of events, and any that is opened later.
+func (f *feed) close() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
+	for ch := range f.readers {
+		delete(f.readers, ch)
+		close(ch)
 	}
 }
 

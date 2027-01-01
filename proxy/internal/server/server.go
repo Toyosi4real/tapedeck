@@ -106,6 +106,10 @@ func New(c Config) (*Server, error) {
 	return s, nil
 }
 
+// EndEvents lets go of the open dashboards, which would otherwise hold up a server that waits for
+// its connections to end.
+func (s *Server) EndEvents() { s.feed.close() }
+
 // Close saves a recording made without a session.
 func (s *Server) Close() error {
 	_, err := s.fallback.finish(true, s.Library)
