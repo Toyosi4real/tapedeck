@@ -168,6 +168,13 @@ test('does not take git addresses or image names for email addresses', () => {
   assert.deepEqual(said('write to git@acme.dev.'), ['contains an email address: git@acme.dev']);
 });
 
+test('checks a long run of letters, such as a silent sound, without getting stuck', () => {
+  const started = performance.now();
+  const body = { audio: `${'A'.repeat(1_000_000)} jo@company.com` };
+  assert.deepEqual(checkTape({ version: 1, calls: [call({ request: { method: 'POST', path: '/', body } })] }).map((p) => p.text), ['contains an email address: jo@company.com']);
+  assert.ok(performance.now() - started < 5000, `it took ${Math.round(performance.now() - started)} ms`);
+});
+
 test('names every secret and address in a call, not only the first', () => {
   const content = 'copy jo@company.com and sam@company.com, then jo@company.com again. Keys: sk-ant-api03-abcdefghijklmnop and ghp_abcdefghijklmnopqrstuvwxyz0123456789';
   const said = checkTape({ version: 1, calls: [call({ request: { method: 'POST', path: '/', body: { content } } })] }).map((p) => p.text);
