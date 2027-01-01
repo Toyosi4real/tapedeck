@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -315,6 +316,22 @@ def test_a_test_given_a_whole_prompt_still_gets_a_tape(project, provider):
     assert provider.calls == 2
     names = {_tape_name(f"test_x.py::test_y[{'long ' * 60}{end}]") for end in ("one", "two")}
     assert len(names) == 2 and all(len(name) <= 200 and name.startswith("test_x/test_y-long-long") for name in names)
+
+
+def test_a_session_can_be_used_without_pytest(provider, tmp_path):
+    def ask(session):
+        with urllib.request.urlopen(urllib.request.Request(session.url("anthropic") + "/v1/messages", b"{}")) as response:
+            return json.load(response)["answer"]
+
+    with Tapedeck(str(tmp_path), binary=BINARY, upstreams={"anthropic": f"http://127.0.0.1:{provider.server_port}"}) as deck:
+        with deck.session("a", "record") as session:
+            assert ask(session) == 1
+        with pytest.raises(RuntimeError, match="went wrong"):
+            with deck.session("a", "record") as session:
+                assert ask(session) == 2
+                raise RuntimeError("went wrong")
+        with deck.session("a", "replay") as session:
+            assert ask(session) == 1
 
 
 def test_errors_are_clear(tmp_path):

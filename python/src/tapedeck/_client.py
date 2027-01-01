@@ -74,6 +74,17 @@ class Session:
         """End the session. In record mode the new tape is only saved when `ok` is true."""
         return self._deck._post(f"sessions/{self._id}/finish", {"ok": ok})
 
+    def __enter__(self) -> "Session":
+        return self
+
+    def __exit__(self, kind: object, *_: object) -> None:
+        """Ends the session. If the block failed, a new recording is thrown away and the old tape stays."""
+        try:
+            self.finish(kind is None)
+        except TapedeckError:
+            if kind is None:  # otherwise the first error matters more
+                raise
+
 
 class Tapedeck:
     """Runs the proxy on a free port. It stops by itself if this program ends.

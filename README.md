@@ -106,6 +106,16 @@ def test_greets(tape):
 
 In `record` mode the first test of a run that uses a shared tape replaces it, and the tests after it add their calls to the new recording.
 
+Without pytest, open a session yourself. Like a test, it keeps a new recording only if the block ends well:
+
+```python
+from tapedeck import Tapedeck
+
+with Tapedeck("tapes") as deck, deck.session("greeting") as tape:
+    client = Anthropic(base_url=tape.url("anthropic"))
+    ...
+```
+
 **When the app stops making a call**, its recording stays on the tape and nothing says so. Ask for a failure instead with `{ allRecordingsUsed: true }` as the third argument of `withTape`, or with `all_used=True` in the marker:
 
 ```python
