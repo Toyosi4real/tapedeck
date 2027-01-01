@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -152,7 +154,13 @@ func run() error {
 			stop()
 		}()
 	} else {
-		fmt.Printf("Tapedeck is running at %s (%s mode, tapes in %s)\n\n  ANTHROPIC_BASE_URL=%s/anthropic\n  OPENAI_BASE_URL=%s/openai/v1\n\n", address, mode, *dir, address, address)
+		fmt.Printf("Tapedeck is running at %s (%s mode, tapes in %s)\n\n  ANTHROPIC_BASE_URL=%s/anthropic\n  OPENAI_BASE_URL=%s/openai/v1\n", address, mode, *dir, address, address)
+		for _, name := range slices.Sorted(maps.Keys(upstreams)) {
+			if name != "anthropic" && name != "openai" { // no library reads a variable for these
+				fmt.Printf("  %s is at %s/%s\n", name, address, name)
+			}
+		}
+		fmt.Println()
 		if plan != nil {
 			fmt.Printf("Replayed calls get faults: %s, seed %d. Nothing is sent to a provider for them.\n\n", plan.Scenario, plan.Seed)
 		}
