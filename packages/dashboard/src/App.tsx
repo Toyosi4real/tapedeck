@@ -69,6 +69,8 @@ export function App() {
     return { key: selected, recording: fromTape(call, name!, `${name}, call ${Number(index) + 1}`) };
   });
   const recording = loaded?.key === selected ? loaded?.recording : null;
+  // By what it is, not by identity: a call that is opened again is loaded again, and must not be compared with itself.
+  const isPinned = !!pinned && pinned.title === recording?.title && pinned.at === recording.at;
 
   return (
     <div className={selected ? 'app open' : 'app'}>
@@ -90,9 +92,9 @@ export function App() {
         {selected && <button className="back" onClick={() => setSelected(null)}>Back to list</button>}
         {error && selected && <p className="error pad" role="alert">{error}</p>}
         {!selected && <Overview calls={calls} state={state} runs={runs ?? []} onSelect={setSelected} />}
-        {recording && pinned && pinned !== recording
+        {recording && pinned && !isPinned
           ? <Compare before={pinned} after={recording} onClose={() => setPinned(null)} />
-          : recording && <Detail key={selected} recording={recording} running={entry?.status === 'running'} pinned={pinned === recording} onPin={() => setPinned(pinned === recording ? null : recording)} runs={runs ?? []} onSelect={setSelected} />}
+          : recording && <Detail key={selected} recording={recording} running={entry?.status === 'running'} pinned={isPinned} onPin={() => setPinned(isPinned ? null : recording)} runs={runs ?? []} onSelect={setSelected} />}
       </main>
     </div>
   );
