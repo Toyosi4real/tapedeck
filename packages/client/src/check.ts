@@ -22,7 +22,7 @@ export function checkTape(tape: Tape): Problem[] {
     const problems: Problem[] = [];
     const say = (text: string): void => { problems.push({ call: i + 1, text }); };
     // Joining the answer finds a secret that was streamed in pieces, which the proxy cannot see.
-    const text = [unescaped(JSON.stringify(call.request)), unescaped(bodyText(call.response)), answerText(call.response)].join('\n');
+    const text = [unescaped(JSON.stringify(call.request)), unescaped(bodyText(call.response)), unescaped(answerText(call.response))].join('\n');
     // All of them, so that one pass is enough to clean a tape. Each is named once however often it comes up.
     const all = (rule: RegExp): string[] => [...new Set(Array.from(text.matchAll(new RegExp(rule, 'g')), (m) => m[0]))];
     const some = (found: string[]): string => found.slice(0, SHOWN).join(', ') + (found.length > SHOWN ? ` and ${found.length - SHOWN} more` : '');

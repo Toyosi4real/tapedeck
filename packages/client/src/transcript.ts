@@ -52,10 +52,14 @@ const resultText = (v: Json | undefined): string => {
     ? list(v).map((r) => (isObject(r) ? [str(r.title), str(r.url)].filter(Boolean).join('\n') : str(r))).join('\n\n')
     : content(v).map((p) => p.text).join('\n');
 };
-/** The fields of something the transcript has no shape for. Pictures inside it are only named, since they run to megabytes. */
+const FEW_NUMBERS = 8;
+
+/** The fields of something the transcript has no shape for. Pictures and embeddings inside it are only named, since they run to megabytes. */
 const fields = (v: Json, leaveOut: string[] = []): string =>
   JSON.stringify(v, (key, value: unknown) => {
     if (leaveOut.includes(key) || value === null) return undefined;
+    if (Array.isArray(value) && value.length > FEW_NUMBERS && value.every((n) => typeof n === 'number')) return `(${value.slice(0, 3).join(', ')} and ${value.length - 3} more numbers)`;
+    if (typeof value === 'string' && value.length > 2000 && /^[A-Za-z0-9+/=_-]+$/.test(value)) return `(${value.length} characters)`;
     return typeof value === 'string' && value.startsWith('data:') ? `(${value.slice(5, value.search(/[;,]/))}, ${value.length} characters)` : value;
   }, 2);
 
@@ -144,7 +148,10 @@ function readWhole(body: { [key: string]: Json }): Answer {
   if (Array.isArray(body.output)) {
     return { turn: { role: 'assistant', parts: body.output.flatMap((v) => item(v)?.parts ?? []) }, stopReason: endOf(body), error: errorOf(body.error) };
   }
-  return { turn: { role: 'assistant', parts: content(body.content) }, stopReason: str(body.stop_reason) || null, error: errorOf(body.error) };
+  const error = errorOf(body.error);
+  // Not a conversation: a list of models, a count of tokens, embeddings. Shown as it is, or nobody would see what came back.
+  if (body.content === undefined && !error) return { turn: { role: 'assistant', parts: [{ kind: 'other', text: fields(body) }] }, stopReason: null, error };
+  return { turn: { role: 'assistant', parts: content(body.content) }, stopReason: str(body.stop_reason) || null, error };
 }
 
 function readStream(text: string): Answer {

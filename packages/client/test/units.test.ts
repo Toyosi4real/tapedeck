@@ -53,6 +53,16 @@ test('reads refusals, reasoning and unfinished answers from OpenAI', () => {
   assert.equal(whole({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] }).stopReason, 'max_output_tokens');
 });
 
+test('shows an answer that is not a conversation as it is', () => {
+  const said = (body: object) => outcomeText({ status: 200, contentType: 'application/json', chunks: [{ atMs: 0, text: JSON.stringify(body) }] });
+  assert.equal(said({ input_tokens: 12 }), '{\n  "input_tokens": 12\n}');
+  assert.notEqual(said({ data: [{ id: 'model-a' }] }), said({ data: [{ id: 'model-b' }] }), 'two lists of models compared as the same');
+  const embedding = Array.from({ length: 1536 }, (_, i) => i / 10);
+  assert.equal(said({ data: [{ embedding }] }), '{\n  "data": [\n    {\n      "embedding": "(0, 0.1, 0.2 and 1533 more numbers)"\n    }\n  ]\n}');
+  assert.equal(said({ data: [{ b64_json: 'A'.repeat(5000) }] }).includes('"(5000 characters)"'), true);
+  assert.equal(said({ content: [], stop_reason: 'end_turn' }), '');
+});
+
 test('keeps several answers to one question apart', () => {
   const choice = (index: number, content: string, finish_reason: string | null = null) => ({ index, delta: { content }, finish_reason });
   const wanted = [{ kind: 'other', text: '(answer 1 of 2)' }, { kind: 'text', text: 'Yes, sir.' }, { kind: 'other', text: '(answer 2 of 2)' }, { kind: 'text', text: 'No way' }];
