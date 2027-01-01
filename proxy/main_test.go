@@ -31,3 +31,22 @@ func TestAPortOrFolderThatCannotWorkIsExplained(t *testing.T) {
 		}
 	}
 }
+
+func TestProvidersAreAddedOrTheirMistakesExplained(t *testing.T) {
+	got, err := readUpstreams([]string{"local=http://localhost:8000/v1", "openai=https://proxy.example.com"})
+	if err != nil || len(got) != 3 || got["local"].Path != "/v1" || got["openai"].Host != "proxy.example.com" || got["anthropic"] == nil {
+		t.Fatalf("%v %v", got, err)
+	}
+	for given, want := range map[string]string{
+		"local":                "needs name=url, such as local=http://localhost:8000, not",
+		"local=localhost:8000": "needs name=url, such as",
+		"Local=http://a":       `"Local" cannot be a name. Use small letters`,
+		"my_server=http://a":   `"my_server" cannot be a name`,
+		"s=http://a":           `cannot use the name "s", which Tapedeck needs itself`,
+		"assets=http://a":      `cannot use the name "assets"`,
+	} {
+		if _, err := readUpstreams([]string{given}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", given, err)
+		}
+	}
+}

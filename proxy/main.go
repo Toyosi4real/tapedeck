@@ -50,6 +50,29 @@ func checkPlace(port int, dir string) error {
 	return nil
 }
 
+var providerName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// readUpstreams adds the providers the user named to the two that are built in.
+func readUpstreams(own []string) (map[string]*url.URL, error) {
+	upstreams := map[string]*url.URL{}
+	for _, u := range append([]string{"anthropic=https://api.anthropic.com", "openai=https://api.openai.com"}, own...) {
+		key, address, _ := strings.Cut(u, "=")
+		parsed, err := url.Parse(address)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return nil, fmt.Errorf("--upstream needs name=url, such as local=http://localhost:8000, not %q", u)
+		}
+		if !providerName.MatchString(key) {
+			return nil, fmt.Errorf("--upstream needs name=url, and %q cannot be a name. Use small letters, digits and -, and start with a letter", key)
+		}
+		// Sessions are reached at /s, and the files of the dashboard at /assets.
+		if key == "s" || key == "assets" {
+			return nil, fmt.Errorf("--upstream cannot use the name %q, which Tapedeck needs itself. Choose another", key)
+		}
+		upstreams[key] = parsed
+	}
+	return upstreams, nil
+}
+
 func run() error {
 	port := flag.Int("port", 4141, "port on this computer, or 0 for any free one")
 	dir := flag.String("tapes", "tapes", "folder that holds the tapes")
@@ -83,14 +106,9 @@ func run() error {
 	if err := checkPlace(*port, *dir); err != nil {
 		return err
 	}
-	upstreams := map[string]*url.URL{}
-	for _, u := range append([]string{"anthropic=https://api.anthropic.com", "openai=https://api.openai.com"}, upstream...) {
-		key, address, _ := strings.Cut(u, "=")
-		parsed, err := url.Parse(address)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || !regexp.MustCompile(`^[a-z][a-z0-9-]*$`).MatchString(key) || key == "s" {
-			return fmt.Errorf("--upstream needs name=url, not %q", u)
-		}
-		upstreams[key] = parsed
+	upstreams, err := readUpstreams(upstream)
+	if err != nil {
+		return err
 	}
 	priceList, err := meter.LoadPrices(*prices)
 	if err != nil {
