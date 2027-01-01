@@ -58,6 +58,11 @@ func LoadPrices(file string) (Prices, error) {
 		if err := d.Decode(&price); err != nil {
 			return nil, fmt.Errorf("%s: the prices of %q could not be read: %s. Use input, output, cacheRead, cacheWrite5m, cacheWrite1h, longAbove and longTimes", file, model, strings.TrimPrefix(err.Error(), "json: "))
 		}
+		// A price that is missing, or null, would be read as nothing in the same way.
+		var given struct{ Input, Output *float64 }
+		if _ = json.Unmarshal(raw, &given); given.Input == nil || given.Output == nil {
+			return nil, fmt.Errorf("%s: the prices of %q need both input and output. Write 0 for one that is free", file, model)
+		}
 		p[model] = price
 	}
 	// A negative price would lower the amount spent and let calls past the limit.
