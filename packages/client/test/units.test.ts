@@ -137,6 +137,14 @@ test('reads the words of a spoken answer, and names a sound that was sent', () =
   assert.deepEqual(asked.turns[0]!.parts, [{ kind: 'other', name: 'sound', text: '(wav, 3 KB)' }]);
 });
 
+test('reads tools that take text instead of fields', () => {
+  const wanted = [{ kind: 'tool_call', name: 'patch', text: '*** Begin' }];
+  const asked = readRequest({ method: 'POST', path: '/', body: { tools: [{ type: 'custom', custom: { name: 'patch' } }], messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'c', type: 'custom', custom: { name: 'patch', input: '*** Begin' } }] }] } });
+  assert.deepEqual([asked.tools, asked.turns[0]!.parts], [['patch'], wanted]);
+  const piece = (custom: object) => ({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, custom }] } }] });
+  assert.deepEqual(readResponse(stream(piece({ name: 'patch', input: '*** ' }), piece({ input: 'Begin' }))).turn.parts, wanted);
+});
+
 test('an answer that is only an error still has something to compare', () => {
   const refused = (message: string) => ({ status: 400, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }) }] });
   assert.equal(outcomeText(refused('max_tokens is too large')), 'max_tokens is too large');

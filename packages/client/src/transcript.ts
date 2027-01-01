@@ -94,6 +94,7 @@ const outputText = (v: Json | undefined): string => {
 };
 
 const toolCalls = (v: Json | undefined): Part[] => list(v).filter(isObject).map((call) => {
+  if (isObject(call.custom)) return { kind: 'tool_call', name: str(call.custom.name), text: str(call.custom.input) }; // takes text, not fields
   const f = isObject(call.function) ? call.function : {};
   return { kind: 'tool_call', name: str(f.name), text: pretty(f.arguments) };
 });
@@ -127,7 +128,7 @@ export function readRequest(request: TapeRequest): Conversation {
   const conversation: Conversation = {
     system: content(body.system ?? body.instructions).map((p) => p.text).join('\n'),
     turns: [],
-    tools: list(body.tools).filter(isObject).map((t) => str(t.name ?? (isObject(t.function) ? t.function.name : t.type))),
+    tools: list(body.tools).filter(isObject).map((t) => str(t.name ?? (isObject(t.function) ? t.function.name : isObject(t.custom) ? t.custom.name : t.type))),
     settings: Object.fromEntries(Object.entries(body).filter(([key]) => !SHOWN_ELSEWHERE.has(key))),
   };
   if (typeof body.input === 'string') conversation.turns.push({ role: 'user', parts: content(body.input) });
@@ -234,8 +235,8 @@ function readStream(text: string): Answer {
       if (isObject(d.audio) && typeof d.audio.transcript === 'string') grow('spoken', 'text', d.audio.transcript);
       if (typeof d.refusal === 'string' && d.refusal) grow('refusal', 'text', d.refusal);
       for (const c of list(d.tool_calls).filter(isObject)) {
-        const f = isObject(c.function) ? c.function : {};
-        grow(`t${str(c.index)}`, 'tool_call', str(f.arguments), str(f.name));
+        const f = isObject(c.function) ? c.function : isObject(c.custom) ? c.custom : {};
+        grow(`t${str(c.index)}`, 'tool_call', str(f.arguments ?? f.input), str(f.name));
       }
     }
   }
