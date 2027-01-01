@@ -116,6 +116,18 @@ test('finds pictures in all three formats, and leaves those on a website there',
   for (const block of [{ type: 'input_image', file_id: 'file_1' }, { type: 'image_url', image_url: { url: 'data:text/html;base64,PGI+' } }]) assert.equal(seen(block).image, undefined);
 });
 
+test('names the documents an app sent, and shows those that are text', () => {
+  const data = 'JVBERi0xLjQK'.repeat(300);
+  const seen = (block: object) => readRequest({ method: 'POST', path: '/', body: { messages: [{ role: 'user', content: [block as Json] }] } }).turns[0]!.parts[0]!;
+  const document = (text: string) => ({ kind: 'other', name: 'document', text });
+  assert.deepEqual(seen({ type: 'document', title: 'Terms', source: { type: 'base64', media_type: 'application/pdf', data } }), document('Terms\n(application/pdf, 3 KB)'));
+  assert.deepEqual(seen({ type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'Be kind.' } }), document('Be kind.'));
+  assert.deepEqual(seen({ type: 'document', source: { type: 'content', content: [{ type: 'text', text: 'One' }, { type: 'text', text: 'Two' }] } }), document('One\nTwo'));
+  assert.deepEqual(seen({ type: 'document', source: { type: 'url', url: 'https://example.com/a.pdf' } }), document('(document at https://example.com/a.pdf)'));
+  assert.deepEqual(seen({ type: 'file', file: { filename: 'terms.pdf', file_data: `data:application/pdf;base64,${data}` } }), document('terms.pdf\n(application/pdf, 3 KB)'));
+  assert.deepEqual(seen({ type: 'input_file', file_id: 'file_1' }), document('(document at file_1)'));
+});
+
 test('an answer that is only an error still has something to compare', () => {
   const refused = (message: string) => ({ status: 400, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }) }] });
   assert.equal(outcomeText(refused('max_tokens is too large')), 'max_tokens is too large');

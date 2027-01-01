@@ -27,6 +27,7 @@ function part(block: Json): Part {
     case 'tool_use': case 'server_tool_use': case 'mcp_tool_use': return { kind: 'tool_call', name: str(block.name), text: pretty(block.input) };
     case 'tool_result': return { kind: 'tool_result', text: resultText(block.content) };
     case 'image': case 'image_url': case 'input_image': return picture(block);
+    case 'document': case 'file': case 'input_file': return file(block);
     default:
       // Tools the provider runs itself, such as web_search_tool_result.
       if (str(block.type).endsWith('_tool_result')) return { kind: 'tool_result', name: str(block.type).slice(0, -'_tool_result'.length), text: resultText(block.content) };
@@ -39,8 +40,26 @@ function picture(block: { [key: string]: Json }): Part {
   const source = isObject(block.source) ? block.source : {};
   const address = source.type === 'base64' ? `data:${str(source.media_type)};base64,${str(source.data)}` : str(source.url) || str(isObject(block.image_url) ? block.image_url.url : block.image_url);
   const [, kind, data] = /^data:(image\/(?:png|jpeg|gif|webp));base64,(.*)$/s.exec(address) ?? [];
-  if (kind && data) return { kind: 'other', name: 'image', text: `(${kind}, ${Math.max(1, Math.round((data.length * 3) / 4 / 1024))} KB)`, image: address };
+  if (kind && data) return { kind: 'other', name: 'image', text: `(${kind}, ${size(data)})`, image: address };
   return { kind: 'other', name: 'image', text: /^https?:/.test(address) ? `(image at ${address})` : '(image content)' };
+}
+
+const size = (base64: string): string => `${Math.max(1, Math.round((base64.length * 3) / 4 / 1024))} KB`;
+
+/** A document, such as a PDF: its name, and its text if it is on the tape as text. */
+function file(block: { [key: string]: Json }): Part {
+  const source = isObject(block.source) ? block.source : {};
+  const about = isObject(block.file) ? block.file : block; // OpenAI's chat format has the fields one level down
+  const [, kind, data] = /^data:([^;,]*);base64,(.*)$/s.exec(str(about.file_data)) ?? [];
+  const title = str(block.title) || str(about.filename);
+  const where = str(source.url) || str(about.file_url) || str(source.file_id) || str(about.file_id);
+  let text = '(document)';
+  if (source.type === 'text') text = str(source.data);
+  else if (source.type === 'content') text = content(source.content).map((p) => p.text).join('\n');
+  else if (source.type === 'base64') text = `(${str(source.media_type)}, ${size(str(source.data))})`;
+  else if (data) text = `(${kind}, ${size(data)})`;
+  else if (where) text = `(document at ${where})`;
+  return { kind: 'other', name: 'document', text: [title, text].filter(Boolean).join('\n') };
 }
 
 const content = (v: Json | undefined): Part[] => (typeof v === 'string' ? (v ? [{ kind: 'text', text: v }] : []) : list(v).map(part));
