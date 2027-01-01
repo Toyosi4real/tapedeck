@@ -216,3 +216,23 @@ func TestLibrary(t *testing.T) {
 		t.Errorf("a tape without calls should read as empty: %v", err)
 	}
 }
+
+func TestBinaryDataThatCannotBeReadIsDamage(t *testing.T) {
+	dir := t.TempDir()
+	write := func(data string) error {
+		t.Helper()
+		text := `{"version":1,"calls":[{"response":{"status":200,"chunks":[{"text":"a"},{"base64":"` + data + `"}]}}]}`
+		if err := os.WriteFile(filepath.Join(dir, "a.tape.json"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := NewLibrary(dir).Load("a")
+		return err
+	}
+	if err := write("/wD+"); err != nil {
+		t.Errorf("a good tape was refused: %v", err)
+	}
+	// It used to replay as an answer with that piece missing.
+	if err := write("/wD+!"); err == nil || !strings.Contains(err.Error(), "the binary data of call 1, piece 2, cannot be read") {
+		t.Errorf("a damaged piece was accepted: %v", err)
+	}
+}

@@ -216,6 +216,11 @@ func (l *Library) load(name string) (*Tape, error) {
 		if c == nil || c.Response.Status < 100 || c.Response.Status > 999 {
 			return nil, fmt.Errorf("tape %s is damaged: call %d has no response status", name, i+1)
 		}
+		for n, chunk := range c.Response.Chunks {
+			if _, err := base64.StdEncoding.DecodeString(chunk.Base64); err != nil {
+				return nil, fmt.Errorf("tape %s is damaged: the binary data of call %d, piece %d, cannot be read", name, i+1, n+1)
+			}
+		}
 	}
 	if t.Calls == nil {
 		t.Calls = []*Call{}
