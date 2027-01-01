@@ -66,7 +66,7 @@ function Connect() {
     <section className="connect">
       <h3>Connect an app</h3>
       {lines.map(([name, url]) => (
-        <div key={name}><code><b>{name}</b>={url}</code><CopyButton text={`${name}=${url}`} label="Copy" /></div>
+        <div key={name}><code><b>{name}</b>={url}</code><CopyButton text={`${name}=${url}`} label="Copy" of={name} /></div>
       ))}
     </section>
   );
