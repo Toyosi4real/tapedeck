@@ -123,6 +123,17 @@ function item(v: Json): Turn | null {
 
 const SHOWN_ELSEWHERE = new Set(['messages', 'input', 'prompt', 'system', 'instructions', 'tools', 'model', 'stream']);
 
+/** An upload, field by field. A file is only named: what is on the tape of a sound or a picture is not its text. */
+function form(body: string): string {
+  const lines = body.split(/--tapedeck-form-boundary(?:--)?\r?\n?/).flatMap((field) => {
+    const [, head, value] = /^(.*?)\r?\n\r?\n(.*?)(?:\r?\n)?$/s.exec(field) ?? [];
+    if (head === undefined) return [];
+    const [name, filename, kind] = [/\bname="([^"]*)"/, /\bfilename="([^"]*)"/, /^content-type: *([^\r\n]*)/im].map((rule) => rule.exec(head)?.[1]);
+    return [`${name ?? 'field'}: ${filename === undefined ? value : `${filename || 'a file'}${kind ? ` (${kind})` : ''}`}`];
+  });
+  return lines.join('\n') || body;
+}
+
 export function readRequest(request: TapeRequest): Conversation {
   const body = isObject(request.body) ? request.body : {};
   const conversation: Conversation = {
@@ -131,6 +142,7 @@ export function readRequest(request: TapeRequest): Conversation {
     tools: list(body.tools).filter(isObject).map((t) => str(t.name ?? (isObject(t.function) ? t.function.name : isObject(t.custom) ? t.custom.name : t.type))),
     settings: Object.fromEntries(Object.entries(body).filter(([key]) => !SHOWN_ELSEWHERE.has(key))),
   };
+  if (typeof request.body === 'string') conversation.turns.push({ role: 'user', parts: content(form(request.body)) });
   if (typeof body.input === 'string') conversation.turns.push({ role: 'user', parts: content(body.input) });
   // The older format that only continues a text, which many servers for open models still take.
   const prompts = typeof body.prompt === 'string' ? [body.prompt] : list(body.prompt).filter((p) => typeof p === 'string');

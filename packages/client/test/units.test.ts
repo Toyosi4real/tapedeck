@@ -153,6 +153,14 @@ test('reads the older format that continues a text', () => {
   assert.deepEqual(readResponse({ status: 200, contentType: 'application/json', chunks: [{ atMs: 0, text: JSON.stringify({ choices: [{ text: ' a time' }] }) }] }).turn.parts, told);
 });
 
+test('reads an upload field by field', () => {
+  const field = (head: string, value: string) => `--tapedeck-form-boundary\r\nContent-Disposition: form-data; ${head}\r\n\r\n${value}\r\n`;
+  const body = `${field('name="model"', 'whisper-1')}${field('name="prompt"', 'Two\r\n\r\nparts')}${field('name="file"; filename="hello.wav"\r\nContent-Type: audio/wav', 'RIFF\ufffd')}--tapedeck-form-boundary--\r\n\n(not all of this is text, sha256 0)`;
+  const said = (text: string) => readRequest({ method: 'POST', path: '/v1/audio/transcriptions', body: text }).turns;
+  assert.deepEqual(said(body), [{ role: 'user', parts: [{ kind: 'text', text: 'model: whisper-1\nprompt: Two\r\n\r\nparts\nfile: hello.wav (audio/wav)' }] }]);
+  assert.deepEqual(said('plain text'), [{ role: 'user', parts: [{ kind: 'text', text: 'plain text' }] }]);
+});
+
 test('an answer that is only an error still has something to compare', () => {
   const refused = (message: string) => ({ status: 400, contentType: 'application/json', chunks: [{ atMs: 1, text: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }) }] });
   assert.equal(outcomeText(refused('max_tokens is too large')), 'max_tokens is too large');
