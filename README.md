@@ -245,7 +245,7 @@ The dashboard is compiled into the Go program.
 - Tapes hold whole prompts and answers. Check them for personal data before sharing them.
 - With faults, a request that is sent again while its first attempt has no answer counts as a retry. Two identical requests sent at the same moment are therefore seen as one call and its retry.
 - WebSocket and realtime APIs are not supported.
-- One proxy should own a tape folder at a time.
+- One proxy should own a tape folder at a time. Tests that run side by side in several processes, as with `pytest-xdist` or Node's test runner, have a proxy for each process. That is safe while every test has a tape of its own, but record tapes that tests share in one process. The spending limit then counts for each process, not for all of them together.
 - Windows is untested.
 
 ## Development
